@@ -1,0 +1,148 @@
+package com.example.parkinglotnavigation.data
+
+/** 车位实时状态 */
+enum class SpotStatus { FREE, OCCUPIED, RESERVED_OTHER, RESERVED_MINE }
+
+/** 平面图坐标（单位：米） */
+data class MapPoint(val x: Float, val y: Float)
+
+/** 行驶车道，oneWay 表示场内单行道 */
+data class Lane(val start: MapPoint, val end: MapPoint, val oneWay: Boolean = true)
+
+/** 承重柱 */
+data class Pillar(val x: Float, val y: Float, val width: Float = 1.6f, val height: Float = 1.6f)
+
+enum class LandmarkType { ENTRANCE, EXIT, ELEVATOR, STAIRS }
+
+/** 场内关键设施（入口、出口、电梯厅、楼梯） */
+data class Landmark(val type: LandmarkType, val x: Float, val y: Float, val label: String)
+
+/** 路网节点（车道中心线交点） */
+data class MapNode(val id: String, val x: Float, val y: Float)
+
+/** 有向路网边：单行道只存在一个方向 */
+data class MapEdge(val from: String, val to: String)
+
+/** 车位 */
+data class Spot(
+    val id: String,
+    val code: String,
+    val floorId: String,
+    val x: Float,
+    val y: Float,
+    val width: Float,
+    val height: Float,
+    val accessNodeId: String,
+    val charging: Boolean,
+    val nearElevator: Boolean,
+    val positionDesc: String
+) {
+    val centerX: Float get() = x + width / 2f
+    val centerY: Float get() = y + height / 2f
+}
+
+/** 一个楼层的室内地图 */
+data class IndoorFloor(
+    val id: String,
+    val name: String,
+    val width: Float,
+    val height: Float,
+    val spots: List<Spot>,
+    val lanes: List<Lane>,
+    val pillars: List<Pillar>,
+    val landmarks: List<Landmark>,
+    val nodes: List<MapNode>,
+    val edges: List<MapEdge>,
+    val entryNodeId: String,
+    val exitNodeId: String,
+    val elevatorX: Float
+)
+
+/** 已接入室内导航的停车场 */
+data class ParkingLot(
+    val id: String,
+    val name: String,
+    val address: String,
+    val distanceMeters: Int,
+    val openHours: String,
+    val priceDescription: String,
+    val tags: List<String>,
+    val latitude: Double,
+    val longitude: Double,
+    val entranceName: String,
+    val geoFenceMeters: Int,
+    val floors: List<IndoorFloor>,
+    val entryFloorId: String
+) {
+    val totalSpots: Int get() = floors.sumOf { it.spots.size }
+    val entryFloor: IndoorFloor get() = floors.first { it.id == entryFloorId }
+}
+
+enum class ReservationStatus { ACTIVE, CANCELLED, EXPIRED, ARRIVED }
+
+/** 车位预约记录 */
+data class Reservation(
+    val id: String,
+    val lotId: String,
+    val lotName: String,
+    val floorId: String,
+    val floorName: String,
+    val spotId: String,
+    val spotCode: String,
+    val createdAt: Long,
+    val expiresAt: Long,
+    val status: ReservationStatus
+)
+
+enum class LoginMethod { PHONE, WECHAT }
+
+data class UserSession(
+    val phone: String,
+    val nickname: String,
+    val method: LoginMethod,
+    val loginAt: Long
+)
+
+enum class DistanceUnit { METER, KILOMETER }
+
+/** 数据来源：本地演示数据 / 后端接口（Ktor + SQLite） */
+enum class DataSourceType { LOCAL, REMOTE }
+
+data class AppSettings(
+    val voiceGuidance: Boolean = true,
+    val distanceUnit: DistanceUnit = DistanceUnit.METER,
+    val notifications: Boolean = true,
+    val dataSource: DataSourceType = DataSourceType.LOCAL
+)
+
+/** 仓库统一暴露的 UI 状态 */
+data class ParkingState(
+    val lots: List<ParkingLot>,
+    val spotStatuses: Map<String, SpotStatus>,
+    val reservations: List<Reservation>,
+    val favorites: Set<String>,
+    val settings: AppSettings,
+    val user: UserSession?
+) {
+    fun statusOf(spotId: String): SpotStatus = spotStatuses[spotId] ?: SpotStatus.FREE
+
+    fun freeCount(lot: ParkingLot): Int =
+        lot.floors.sumOf { floor -> floor.spots.count { statusOf(it.id) == SpotStatus.FREE } }
+
+    fun activeReservation(lotId: String, now: Long = System.currentTimeMillis()): Reservation? =
+        reservations.firstOrNull {
+            it.lotId == lotId && it.status == ReservationStatus.ACTIVE && it.expiresAt > now
+        }
+
+    fun spotById(spotId: String): Pair<ParkingLot, Spot>? {
+        lots.forEach { lot ->
+            lot.floors.forEach { floor ->
+                floor.spots.firstOrNull { it.id == spotId }?.let { return lot to it }
+            }
+        }
+        return null
+    }
+}
+
+/** 预约保留时长：30 分钟 */
+const val RESERVATION_HOLD_MILLIS: Long = 30 * 60 * 1000L
