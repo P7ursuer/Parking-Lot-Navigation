@@ -1,9 +1,9 @@
 package com.example.parkinglotnavigation.ui.screens
 
 import android.Manifest
+import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,46 +17,51 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.amap.api.navi.AMapNaviViewListener
+import com.amap.api.navi.model.NaviLatLng
 import com.example.parkinglotnavigation.data.DistanceUnit
 import com.example.parkinglotnavigation.data.ParkingLot
 import com.example.parkinglotnavigation.data.Reservation
 import com.example.parkinglotnavigation.domain.AmapNavigation
+import com.example.parkinglotnavigation.domain.AmapNaviManager
+import com.example.parkinglotnavigation.domain.NaviState
+import com.example.parkinglotnavigation.ui.components.AmapNaviViewContainer
 import com.example.parkinglotnavigation.ui.components.AppTopBar
-import com.example.parkinglotnavigation.ui.components.OutdoorRouteMap
-import com.example.parkinglotnavigation.ui.theme.Teal100
 import com.example.parkinglotnavigation.ui.theme.Teal700
+import com.example.parkinglotnavigation.util.GpsFix
+import com.example.parkinglotnavigation.util.distanceMeters
 import com.example.parkinglotnavigation.util.formatDistance
-import com.example.parkinglotnavigation.util.formatEta
+import com.example.parkinglotnavigation.util.rememberLocationService
 import com.example.parkinglotnavigation.util.rememberVoiceGuidance
 import kotlinx.coroutines.delay
-import kotlin.math.roundToInt
-
-private const val OUTDOOR_TOTAL_DISTANCE = 1800f
 
 /**
  * 室外导航（第一段导航）：驾车前往停车场入口，接近入口时通过地理围栏触发室内导航切换。
- * 演示环境使用模拟轨迹；正式环境接入高德 SDK / 系统定位。
+ *
+ * 已正式接入高德导航 SDK（AMapNavi）：使用 AMapNaviView 展示真实地图与实时路线诱导，
+ * 语音播报由高德内置语音提供；定位仍复用高德定位 SDK 做距离与地理围栏判断。
  */
 @Composable
 fun OutdoorNavigationScreen(
@@ -69,24 +74,87 @@ fun OutdoorNavigationScreen(
 ) {
     val context = LocalContext.current
     val voice = rememberVoiceGuidance()
+    val locationService = rememberLocationService()
+    val manager = remember { AmapNaviManager(context) }
 
-    var remaining by rememberSaveable { mutableStateOf(OUTDOOR_TOTAL_DISTANCE) }
+    val fix by locationService.fix.collectAsState()
+    val naviState by manager.state.collectAsState()
+
+    var locationGranted by remember { mutableStateOf(hasLocationPermission(context)) }
+    var showPermissionDialog by rememberSaveable { mutableStateOf(!locationGranted) }
     var fenceNotified by rememberSaveable { mutableStateOf(false) }
-    var showPermissionDialog by rememberSaveable { mutableStateOf(true) }
+    var initialDistance by remember { mutableStateOf<Float?>(null) }
+    var naviReady by remember { mutableStateOf(false) }
+    var routeRequested by remember { mutableStateOf(false) }
 
-    val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { /* 演示环境即使拒绝授权也继续使用模拟轨迹 */ }
-
-    LaunchedEffect(Unit) {
-        while (remaining > 0f) {
-            delay(400)
-            remaining = (remaining - 45f).coerceAtLeast(0f)
+    val currentOnExit = rememberUpdatedState(onExit)
+    val naviViewListener = remember {
+        object : AMapNaviViewListener {
+            override fun onNaviSetting() {}
+            override fun onNaviCancel() { currentOnExit.value() }
+            override fun onNaviBackClick(): Boolean { currentOnExit.value(); return true }
+            override fun onNaviMapMode(mode: Int) {}
+            override fun onNaviTurnClick() {}
+            override fun onNextRoadClick() {}
+            override fun onScanViewButtonClick() {}
+            override fun onLockMap(lock: Boolean) {}
+            override fun onNaviViewLoaded() {}
+            override fun onMapTypeChanged(type: Int) {}
+            override fun onNaviViewShowMode(mode: Int) {}
         }
     }
 
-    val inGeofence = remaining <= lot.geoFenceMeters
-    val atEntrance = remaining <= 10f
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        locationGranted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+    }
+
+    DisposableEffect(manager) {
+        onDispose { manager.release() }
+    }
+
+    LaunchedEffect(locationGranted) {
+        if (locationGranted) locationService.start() else locationService.stop()
+    }
+
+    // 初始化导航 SDK；权限授予后再初始化，语音开关随设置实时同步
+    LaunchedEffect(locationGranted, voiceEnabled) {
+        if (!locationGranted) {
+            manager.stop()
+            naviReady = false
+        } else if (manager.navi == null) {
+            naviReady = manager.init(voiceEnabled)
+        } else {
+            manager.setVoiceEnabled(voiceEnabled)
+        }
+    }
+
+    // 到停车场入口的真实直线距离；定位失败或未定位时为 null
+    val remaining: Float? = fix?.takeIf { it.hasFix }?.let {
+        distanceMeters(it.latitude, it.longitude, lot.latitude, lot.longitude)
+    }
+
+    // 首次拿到定位时记录起点距离
+    LaunchedEffect(remaining) {
+        if (remaining != null && initialDistance == null) initialDistance = remaining
+    }
+
+    // 拿到首个 GPS 定位后，发起驾车算路（成功回调里自动开始导航）
+    LaunchedEffect(fix, naviReady) {
+        val f = fix?.takeIf { it.hasFix } ?: return@LaunchedEffect
+        if (naviReady && !routeRequested) {
+            routeRequested = true
+            manager.startNavigate(
+                NaviLatLng(f.latitude, f.longitude),
+                NaviLatLng(lot.latitude, lot.longitude)
+            )
+        }
+    }
+
+    val inGeofence = remaining != null && remaining <= lot.geoFenceMeters
+    val atEntrance = remaining != null && remaining <= 10f
 
     LaunchedEffect(inGeofence) {
         if (inGeofence && !fenceNotified) {
@@ -97,14 +165,17 @@ fun OutdoorNavigationScreen(
 
     LaunchedEffect(atEntrance) {
         if (atEntrance) {
+            manager.stop()
             delay(1_200)
             if (voiceEnabled) voice.speak("已进入停车场，为您切换至室内导航")
             onEnterIndoor()
         }
     }
 
-    val progress = (1f - remaining / OUTDOOR_TOTAL_DISTANCE).coerceIn(0f, 1f)
-    val etaSeconds = (remaining / 8f).roundToInt()
+    val enterIndoor = {
+        manager.stop()
+        onEnterIndoor()
+    }
 
     Scaffold(
         topBar = {
@@ -124,44 +195,11 @@ fun OutdoorNavigationScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(12.dp)
             ) {
-                OutdoorRouteMap(
-                    progress = progress,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(20.dp))
+                AmapNaviViewContainer(
+                    viewListener = naviViewListener,
+                    modifier = Modifier.fillMaxSize()
                 )
-
-                Card(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(14.dp),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
-                ) {
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                        Text(
-                            text = formatDistance(remaining, distanceUnit),
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "预计 ${formatEta(etaSeconds)} · 目的地 ${lot.entranceName}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        if (reservation != null) {
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = "目标车位 ${reservation.floorName} ${reservation.spotCode}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Teal700
-                            )
-                        }
-                    }
-                }
 
                 Surface(
                     modifier = Modifier
@@ -171,12 +209,21 @@ fun OutdoorNavigationScreen(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
                 ) {
-                    Text(
-                        text = "演示模式：使用模拟行驶轨迹，接近入口 ${lot.geoFenceMeters} 米内自动切换室内导航。",
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Text(
+                            text = naviStatusText(fix, remaining, lot, naviState),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (reservation != null) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "目标车位 ${reservation.floorName} ${reservation.spotCode}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Teal700
+                            )
+                        }
+                    }
                 }
             }
 
@@ -186,51 +233,85 @@ fun OutdoorNavigationScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp),
                     shape = RoundedCornerShape(14.dp),
-                    color = androidx.compose.ui.graphics.Color(0xFFFFF7E6)
+                    color = Color(0xFFFFF7E6)
                 ) {
                     Text(
                         text = "您即将到达停车场入口，即将切换至室内导航。",
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium,
-                        color = androidx.compose.ui.graphics.Color(0xFF92400E)
+                        color = Color(0xFF92400E)
                     )
                 }
                 Spacer(Modifier.height(10.dp))
             }
 
-            Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                LinearProgressIndicator(
-                    progress = { progress },
+            if (!locationGranted && !showPermissionDialog) {
+                Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(6.dp),
-                    color = Teal700,
-                    trackColor = Teal100
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "室外定位：GPS · 地理围栏 ${lot.geoFenceMeters} 米 · 切换响应 ≤ 3 秒",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                        .padding(horizontal = 12.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFFFEF3C7)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "定位权限未授权，无法获取实时位置。",
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF92400E)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        TextButton(onClick = {
+                            permissionLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                                )
+                            )
+                        }) { Text("去授权") }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+
+            val naviError = naviState.initError ?: naviState.routeError
+            if (naviError != null && locationGranted) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFFFEE2E2)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = naviError,
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF991B1B)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        TextButton(onClick = { AmapNavigation.openOutdoorNavigation(context, lot) }) {
+                            Text("改用高德 App")
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
             }
 
             Row(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedButton(
-                    onClick = { AmapNavigation.openOutdoorNavigation(context, lot) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Text("高德地图导航")
-                }
                 Button(
-                    onClick = onEnterIndoor,
+                    onClick = enterIndoor,
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp),
@@ -240,7 +321,7 @@ fun OutdoorNavigationScreen(
                 }
             }
             Text(
-                text = "点击“高德地图导航”将调起高德 App 并定位到停车场入口；接入高德 SDK 后可替换为内嵌实时导航。",
+                text = "已接入高德导航 SDK：实时路线诱导与语音播报；进入入口 ${lot.geoFenceMeters} 米范围后自动切换室内导航。",
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -273,5 +354,28 @@ fun OutdoorNavigationScreen(
                 TextButton(onClick = { showPermissionDialog = false }) { Text("暂不授权") }
             }
         )
+    }
+}
+
+private fun hasLocationPermission(context: android.content.Context): Boolean =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+        PackageManager.PERMISSION_GRANTED ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+        PackageManager.PERMISSION_GRANTED
+
+private fun naviStatusText(
+    fix: GpsFix?,
+    remaining: Float?,
+    lot: ParkingLot,
+    naviState: NaviState
+): String {
+    naviState.initError?.let { return it }
+    naviState.routeError?.let { return it }
+    return when {
+        fix == null -> "正在初始化定位与导航…"
+        !fix.hasFix -> "定位失败：${fix.errorInfo ?: "未知错误"}（错误码 ${fix.errorCode}）"
+        remaining == null -> "已获取定位，正在规划路线…"
+        remaining <= lot.geoFenceMeters -> "已进入入口 ${lot.geoFenceMeters} 米地理围栏，准备切换室内导航"
+        else -> "距入口约 ${remaining.toInt()} 米 · 精度 ±${fix.accuracy.toInt()} 米"
     }
 }

@@ -9,47 +9,49 @@ import kotlin.random.Random
  */
 object MockParkingData {
 
-    fun lots(): List<ParkingLot> = listOf(wandaLot(), hospitalLot())
+    private const val IBEACON_UUID = "FDA50693-A4E2-4FB1-AFCF-C6EB07647825"
 
-    private fun wandaLot(): ParkingLot {
+    fun lots(): List<ParkingLot> = listOf(gaokeLot(), huiguLot())
+
+    private fun gaokeLot(): ParkingLot {
         val floors = listOf(
-            buildFloor("wanda", "B1", "B1 层", spotsPerRow = 15, seed = 11, elevatorFactor = 0.72f),
-            buildFloor("wanda", "B2", "B2 层", spotsPerRow = 15, seed = 23, elevatorFactor = 0.35f)
+            buildFloor("gaoke", "B1", "B1 层", spotsPerRow = 15, seed = 11, elevatorFactor = 0.72f),
+            buildFloor("gaoke", "B2", "B2 层", spotsPerRow = 15, seed = 23, elevatorFactor = 0.35f)
         )
         return ParkingLot(
-            id = "wanda",
-            name = "万象城·地下停车场",
-            address = "湖滨路 66 号 万象城 B1-B2",
+            id = "gaoke",
+            name = "高科大厦地上停车场",
+            address = "武汉市洪山区佳园路 2 号（珞喻东路与佳园路交叉口）",
             distanceMeters = 850,
             openHours = "24 小时开放",
-            priceDescription = "首小时 6 元，之后 3 元/小时，24 小时封顶 50 元",
+            priceDescription = "首小时 4 元，之后 2 元/小时，24 小时封顶 30 元",
             tags = listOf("已接入室内导航", "支持车位预约", "充电车位"),
-            latitude = 31.230416,
-            longitude = 121.473701,
-            entranceName = "湖滨路南门入口",
+            latitude = 30.5085,
+            longitude = 114.4274,
+            entranceName = "佳园路入口",
             geoFenceMeters = 50,
             floors = floors,
             entryFloorId = "B1"
         )
     }
 
-    private fun hospitalLot(): ParkingLot {
+    private fun huiguLot(): ParkingLot {
         val floors = listOf(
-            buildFloor("hospital", "B1", "B1 层", spotsPerRow = 10, seed = 37, elevatorFactor = 0.30f),
-            buildFloor("hospital", "B2", "B2 层", spotsPerRow = 10, seed = 53, elevatorFactor = 0.65f),
-            buildFloor("hospital", "B3", "B3 层", spotsPerRow = 10, seed = 71, elevatorFactor = 0.48f)
+            buildFloor("huigu", "B1", "B1 层", spotsPerRow = 10, seed = 37, elevatorFactor = 0.30f),
+            buildFloor("huigu", "B2", "B2 层", spotsPerRow = 10, seed = 53, elevatorFactor = 0.65f),
+            buildFloor("huigu", "B3", "B3 层", spotsPerRow = 10, seed = 71, elevatorFactor = 0.48f)
         )
         return ParkingLot(
-            id = "hospital",
-            name = "市第一人民医院停车场",
-            address = "复兴中路 118 号 门诊楼下",
+            id = "huigu",
+            name = "武汉慧谷时空-门前停车场",
+            address = "武汉市洪山区珞喻东路 4 号（珞喻东路与佳园路交叉口）",
             distanceMeters = 2400,
-            openHours = "06:00 - 22:30",
-            priceDescription = "首小时 8 元，之后 4 元/小时，就医车辆凭单优惠",
-            tags = listOf("已接入室内导航", "预约优先入场", "靠近门诊电梯"),
-            latitude = 31.218532,
-            longitude = 121.465534,
-            entranceName = "复兴中路北门入口",
+            openHours = "24 小时开放",
+            priceDescription = "首小时 5 元，之后 2.5 元/小时，24 小时封顶 35 元",
+            tags = listOf("已接入室内导航", "预约优先入场", "靠近写字楼入口"),
+            latitude = 30.5078,
+            longitude = 114.4288,
+            entranceName = "珞喻东路入口",
             geoFenceMeters = 50,
             floors = floors,
             entryFloorId = "B1"
@@ -165,6 +167,8 @@ object MockParkingData {
             Landmark(LandmarkType.STAIRS, (elevatorX - 22f).coerceAtLeast(leftLaneX + 6f), 26f, "楼梯")
         )
 
+        val beacons = buildBeacons(lotId, floorId, mapWidth, mapHeight)
+
         return IndoorFloor(
             id = floorId,
             name = floorName,
@@ -176,10 +180,37 @@ object MockParkingData {
             landmarks = landmarks,
             nodes = nodes,
             edges = edges,
+            beacons = beacons,
             entryNodeId = "entry",
             exitNodeId = "exit",
             elevatorX = elevatorX
         )
+    }
+
+    /** 在楼层内按网格铺设模拟 iBeacon，用于无真实硬件时演示定位匹配 */
+    private fun buildBeacons(lotId: String, floorId: String, width: Float, height: Float): List<Beacon> {
+        val major = lotId.hashCode() and 0xFFFF
+        val beacons = mutableListOf<Beacon>()
+        var minor = 0
+        var by = 6f
+        while (by < height - 4f) {
+            var bx = 6f
+            while (bx < width - 4f) {
+                beacons += Beacon(
+                    id = "${lotId}_${floorId}_b$minor",
+                    floorId = floorId,
+                    uuid = IBEACON_UUID,
+                    major = major,
+                    minor = minor,
+                    x = bx,
+                    y = by
+                )
+                minor++
+                bx += 12f
+            }
+            by += 12f
+        }
+        return beacons
     }
 
     /** 初始车位占用情况，用固定种子保证每次启动一致 */

@@ -10,3 +10,27 @@
 #-keepclassmembers class fqcn.of.javascript.interface.for.webview {
 #   public *;
 #}
+
+# ---------------------------------------------------------------------------
+# 高德定位 SDK（含地理围栏）
+# ---------------------------------------------------------------------------
+-keep class com.amap.api.location.**{*;}
+-keep class com.amap.api.fence.**{*;}
+-keep class com.loc.**{*;}
+-keep class com.autonavi.aps.amapapi.model.**{*;}
+-dontwarn com.amap.api.location.**
+-dontwarn com.amap.api.fence.**
+-dontwarn com.loc.**
+-dontwarn com.autonavi.aps.amapapi.model.**
+
+# ---------------------------------------------------------------------------
+# 高德地图 SDK & 导航 SDK
+# ---------------------------------------------------------------------------
+-keep class com.amap.api.maps.**{*;}
+-keep class com.amap.api.navi.**{*;}
+-keep class com.amap.api.trace.**{*;}
+-keep class com.autonavi.**{*;}
+-dontwarn com.amap.api.maps.**
+-dontwarn com.amap.api.navi.**
+-dontwarn com.amap.api.trace.**
+-dontwarn com.autonavi.**

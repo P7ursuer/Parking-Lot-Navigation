@@ -7,6 +7,10 @@
     <!-- 室外导航与地理围栏：定位权限在使用时明确告知用途 -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- 高德定位：网络/WiFi 辅助定位 -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_LOCATION_EXTRA_COMMANDS" />
     <!-- 室内定位：蓝牙信标 -->
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
@@ -32,6 +36,11 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.ParkingLotNavigation"
         tools:targetApi="31">
+
+        <meta-data
+            android:name="com.amap.api.v2.apikey"
+            android:value="${AMAP_API_KEY}" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

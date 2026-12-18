@@ -1,5 +1,11 @@
 package com.example.parkinglotnavigation.ui.screens
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -43,9 +50,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import com.example.parkinglotnavigation.data.DistanceUnit
 import com.example.parkinglotnavigation.data.ParkingLot
 import com.example.parkinglotnavigation.data.Reservation
@@ -61,6 +70,7 @@ import com.example.parkinglotnavigation.ui.theme.Teal100
 import com.example.parkinglotnavigation.ui.theme.Teal700
 import com.example.parkinglotnavigation.util.formatDistance
 import com.example.parkinglotnavigation.util.formatEta
+import com.example.parkinglotnavigation.util.rememberBeaconPositioningService
 import com.example.parkinglotnavigation.util.rememberVoiceGuidance
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -110,11 +120,12 @@ fun IndoorNavigationScreen(
         return
     }
 
+    val context = LocalContext.current
     val initialRoute = remember(floor.id, targetSpot.id) {
         IndoorRouter.plan(floor, floor.entryNodeId, targetSpot)
     }
     var route by remember { mutableStateOf<IndoorRoute?>(initialRoute) }
-    var traveled by remember { mutableFloatStateOf(0f) }
+    var simulatedTraveled by remember { mutableFloatStateOf(0f) }
     var signalLost by remember { mutableStateOf(false) }
     var arrived by remember { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
@@ -124,14 +135,40 @@ fun IndoorNavigationScreen(
     val scope = rememberCoroutineScope()
     val announcedSteps = remember { mutableSetOf<Int>() }
 
-    // 模拟室内实时定位推进
-    LaunchedEffect(route, signalLost) {
+    // 蓝牙信标室内定位：优先真实定位，未发现信标时回退到模拟轨迹
+    val beaconService = rememberBeaconPositioningService()
+    val beaconPosition by beaconService.position.collectAsState()
+    val beaconSignal by beaconService.hasSignal.collectAsState()
+    var bleGranted by remember { mutableStateOf(hasBlePermission(context)) }
+    val blePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        bleGranted = result.values.all { it }
+    }
+
+    LaunchedEffect(Unit) {
+        if (!bleGranted) blePermissionLauncher.launch(blePermissions())
+    }
+
+    LaunchedEffect(bleGranted, floor.id) {
+        if (bleGranted) beaconService.start(floor.beacons) else beaconService.stop()
+    }
+
+    // 无信标信号时的回退：模拟沿路线推进
+    LaunchedEffect(route, signalLost, beaconSignal) {
         val planned = route ?: return@LaunchedEffect
-        if (signalLost) return@LaunchedEffect
-        while (traveled < planned.totalDistance) {
+        if (signalLost || beaconSignal) return@LaunchedEffect
+        while (simulatedTraveled < planned.totalDistance) {
             delay(200)
-            traveled = (traveled + 0.9f).coerceAtMost(planned.totalDistance)
+            simulatedTraveled = (simulatedTraveled + 0.9f).coerceAtMost(planned.totalDistance)
         }
+    }
+
+    val beaconPos = beaconPosition
+    val traveled = if (beaconSignal && beaconPos != null && !signalLost) {
+        route?.projectedTraveled(beaconPos.x, beaconPos.y) ?: simulatedTraveled
+    } else {
+        simulatedTraveled
     }
 
     val position = route?.positionAt(traveled)
@@ -190,7 +227,7 @@ fun IndoorNavigationScreen(
         )
         if (replanned != null) {
             route = replanned
-            traveled = 0f
+            simulatedTraveled = 0f
             announcedSteps.clear()
             scope.launch { snackbarHostState.showSnackbar("检测到偏离路线，已自动重新规划") }
             if (voiceEnabled) voice.speak("您已偏离路线，已为您重新规划")
@@ -331,7 +368,11 @@ fun IndoorNavigationScreen(
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     InfoChip(
-                        text = if (signalLost) "定位：信号弱" else "定位：蓝牙信标 ±2m",
+                        text = when {
+                            signalLost -> "定位：信号弱"
+                            beaconSignal -> "定位：蓝牙信标"
+                            else -> "定位：模拟信标（演示）"
+                        },
                         container = if (signalLost) Color(0xFFFEF3C7) else Teal100,
                         contentColor = if (signalLost) Color(0xFFB45309) else Teal700
                     )
@@ -453,3 +494,15 @@ private fun InstructionCard(
         }
     }
 }
+
+private fun blePermissions(): Array<String> =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        arrayOf(Manifest.permission.BLUETOOTH_SCAN)
+    } else {
+        arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+    }
+
+private fun hasBlePermission(context: Context): Boolean =
+    blePermissions().all { perm ->
+        ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
+    }

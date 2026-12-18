@@ -23,6 +23,17 @@ data class MapNode(val id: String, val x: Float, val y: Float)
 /** 有向路网边：单行道只存在一个方向 */
 data class MapEdge(val from: String, val to: String)
 
+/** 室内定位蓝牙信标（iBeacon） */
+data class Beacon(
+    val id: String,
+    val floorId: String,
+    val uuid: String,
+    val major: Int,
+    val minor: Int,
+    val x: Float,
+    val y: Float
+)
+
 /** 车位 */
 data class Spot(
     val id: String,
@@ -53,6 +64,7 @@ data class IndoorFloor(
     val landmarks: List<Landmark>,
     val nodes: List<MapNode>,
     val edges: List<MapEdge>,
+    val beacons: List<Beacon>,
     val entryNodeId: String,
     val exitNodeId: String,
     val elevatorX: Float

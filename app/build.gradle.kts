@@ -1,6 +1,19 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+}
+
+// 高德 API Key：优先读 local.properties（已 gitignore），其次 -PAMAP_API_KEY=xxx 覆盖
+val amapApiKey: String = run {
+    val local = Properties().apply {
+        val file = rootProject.file("local.properties")
+        if (file.exists()) file.inputStream().use { load(it) }
+    }
+    local.getProperty("AMAP_API_KEY")
+        ?: (project.findProperty("AMAP_API_KEY") as String?)
+        ?: "PLACEHOLDER_AMAP_API_KEY"
 }
 
 android {
@@ -22,6 +35,8 @@ android {
         // 也可用 -PAPI_BASE_URL=http://10.0.2.2:8080 或 http://<电脑局域网 IP>:8080 覆盖
         val apiBaseUrl = (project.findProperty("API_BASE_URL") as String?) ?: "http://127.0.0.1:8080"
         buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
+
+        manifestPlaceholders["AMAP_API_KEY"] = amapApiKey
     }
 
     buildTypes {
@@ -52,6 +67,8 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
+    // navi-3dmap 已内置定位 SDK，无需再单独依赖 amap-location（否则会重复类）
+    implementation(libs.amap.navi)
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)

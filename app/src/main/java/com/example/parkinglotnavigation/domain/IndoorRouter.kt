@@ -53,6 +53,37 @@ data class IndoorRoute(
 
     fun remainingDistance(traveled: Float): Float = (totalDistance - traveled).coerceAtLeast(0f)
 
+    /** 将室内真实定位 (x, y) 投影到规划路线，返回已行驶距离（米） */
+    fun projectedTraveled(x: Float, y: Float): Float {
+        if (points.size < 2) return 0f
+        val target = RoutePoint(x, y)
+        var bestDistance = Float.MAX_VALUE
+        var bestTraveled = 0f
+        var cumulative = 0f
+        for (i in 0 until points.size - 1) {
+            val a = points[i]
+            val b = points[i + 1]
+            val t = projectParam(a, b, target)
+            val projected = RoutePoint(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
+            val segmentLength = distance(a, b)
+            val d = distance(projected, target)
+            if (d < bestDistance) {
+                bestDistance = d
+                bestTraveled = cumulative + segmentLength * t
+            }
+            cumulative += segmentLength
+        }
+        return bestTraveled.coerceIn(0f, totalDistance)
+    }
+
+    private fun projectParam(a: RoutePoint, b: RoutePoint, p: RoutePoint): Float {
+        val abx = b.x - a.x
+        val aby = b.y - a.y
+        val lengthSq = abx * abx + aby * aby
+        if (lengthSq < 0.0001f) return 0f
+        return (((p.x - a.x) * abx + (p.y - a.y) * aby) / lengthSq).coerceIn(0f, 1f)
+    }
+
     companion object {
         fun distance(a: RoutePoint, b: RoutePoint): Float = hypot(b.x - a.x, b.y - a.y)
     }
