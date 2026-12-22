@@ -52,7 +52,25 @@ AMAP_API_KEY=你的高德Key
 keytool -list -v -keystore "%USERPROFILE%\.android\debug.keystore" -alias androiddebugkey -storepass android -keypass android
 ```
 
-### 4. 配置后端服务地址（如功能依赖后端）
+### 4. 启动后台管理系统（默认数据源）
+
+App 默认连接同仓库的「backend system」（Spring Boot + MySQL），接口前缀为 `/api/app`：
+
+| 功能 | 接口 |
+|------|------|
+| 获取验证码 | `POST /api/app/auth/sms-code` |
+| 手机号登录 | `POST /api/app/auth/login` |
+| 车场/车位快照 | `GET /api/app/snapshot`（每 5 秒轮询） |
+| 预约 / 取消 / 到达 | `POST /api/app/reservations`、`DELETE /api/app/reservations/{id}`、`POST /api/app/reservations/{id}/arrive` |
+
+启动步骤：
+
+1. 启动 MySQL（默认 `localhost:3308/parking_lot`，账号 root/123456）。
+2. 首次使用请执行 `backend system/src/main/resources/db/schema.sql` 与 `data.sql`；老库执行一次 `backend system/src/main/resources/db/upgrade_mobile.sql` 补字段与表。
+3. 启动后端：`cd "backend system"` 后 `mvnw spring-boot:run`（或直接运行打好的 jar）。后端要求 JDK 17，若 `JAVA_HOME` 仍指向 JDK 8 需先切换。
+4. 后端启动时会自动补齐 App 室内地图对应的两个车场（`gaoke`、`huigu`）的楼层与车位数据。
+
+演示验证码固定为 `123456`；登录用户存放在 `app_user`，预约记录存放在 `space_reservation`，可在 MySQL 中直接查看，与后台管理端共用同一套车场/车位数据。
 
 默认后端地址为 `http://127.0.0.1:8080`，需配合端口反向映射使用（真机/模拟器通用）：
 
@@ -65,6 +83,8 @@ adb reverse tcp:8080 tcp:8080
 ```bash
 ./gradlew assembleDebug -PAPI_BASE_URL=http://10.0.2.2:8080
 ```
+
+> 未启动后端时，可在登录页右上角或「我的 - 设置」切换到「本地演示数据」离线体验。
 
 ### 5. 构建与运行
 
@@ -84,4 +104,4 @@ gradlew.bat assembleDebug
 
 - **提示「高德 Key 无效 / 鉴权失败」**：确认 `AMAP_API_KEY` 绑定的 SHA1 与本机调试签名一致，包名为 `com.example.parkinglotnavigation`。
 - **定位/导航无反应**：检查是否已授予定位、蓝牙权限；真机需开启定位服务。
-- **连接后端失败**：确认已执行 `adb reverse tcp:8080 tcp:8080`，或已用 `-PAPI_BASE_URL` 指向正确地址。
+- **连接后端失败**：确认后台管理系统已在 8080 端口启动、MySQL 可连接，并已执行 `adb reverse tcp:8080 tcp:8080`（或已用 `-PAPI_BASE_URL` 指向正确地址）。
