@@ -147,7 +147,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun createSource(type: DataSourceType): ParkingDataSource = when (type) {
         DataSourceType.LOCAL -> ParkingRepository(getApplication())
-        DataSourceType.REMOTE -> RemoteParkingDataSource(preferences, BuildConfig.API_BASE_URL)
+        DataSourceType.REMOTE -> RemoteParkingDataSource(getApplication(), preferences, BuildConfig.API_BASE_URL)
     }
 
     // ---------------------------------------------------------------- 账号
@@ -168,13 +168,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** 请求短信验证码：仅后端模式需要调用接口（本地演示模式验证码固定） */
+    /** 请求短信验证码：仅后台模式需要调用接口（本地演示模式验证码固定） */
     fun requestSmsCode(phone: String) {
         if (source.kind != DataSourceType.REMOTE) return
         viewModelScope.launch {
             runCatching {
                 withContext(Dispatchers.IO) {
-                    ApiClient(serverUrl).post("/api/auth/sms-code", JSONObject().put("phone", phone))
+                    ApiClient(serverUrl).post("/api/app/auth/sms-code", JSONObject().put("phone", phone))
                 }
             }
         }

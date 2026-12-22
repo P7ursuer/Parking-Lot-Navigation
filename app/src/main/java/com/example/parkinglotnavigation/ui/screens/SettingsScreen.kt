@@ -93,7 +93,7 @@ fun SettingsScreen(
                 Text("数据源", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "车位状态与预约可走真实后端接口；室内地图（车道、路网、车位坐标）仍使用本地数据。切换后需重新登录。",
+                    text = "车位状态与预约由停车场后台管理系统统一管理；室内地图（车道、路网、车位坐标）仍使用本地数据。切换后需重新登录。",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -105,7 +105,7 @@ fun SettingsScreen(
                         onClick = { onDataSourceChange(DataSourceType.LOCAL) }
                     )
                     OptionRow(
-                        label = "后端接口（Ktor + SQLite）",
+                        label = "后台管理系统（Spring Boot + MySQL）",
                         selected = dataSource == DataSourceType.REMOTE,
                         onClick = { onDataSourceChange(DataSourceType.REMOTE) }
                     )
@@ -142,7 +142,7 @@ fun SettingsScreen(
             }
 
             Text(
-                text = "车位状态每 5 秒刷新一次；预约保留 30 分钟，超时未入场自动释放。后端模式下预约与车位状态由服务端统一管理。",
+                text = "车位状态每 5 秒刷新一次；预约保留 30 分钟，超时未入场自动释放。后台模式下预约与车位状态由服务端统一管理，断网时展示本地缓存。",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp)

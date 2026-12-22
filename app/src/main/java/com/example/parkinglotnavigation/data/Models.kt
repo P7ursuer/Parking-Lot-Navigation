@@ -117,14 +117,14 @@ data class UserSession(
 
 enum class DistanceUnit { METER, KILOMETER }
 
-/** 数据来源：本地演示数据 / 后端接口（Ktor + SQLite） */
+/** 数据来源：本地演示数据 / 停车场后台管理系统（Spring Boot + MySQL） */
 enum class DataSourceType { LOCAL, REMOTE }
 
 data class AppSettings(
     val voiceGuidance: Boolean = true,
     val distanceUnit: DistanceUnit = DistanceUnit.METER,
     val notifications: Boolean = true,
-    val dataSource: DataSourceType = DataSourceType.LOCAL
+    val dataSource: DataSourceType = DataSourceType.REMOTE
 )
 
 /** 仓库统一暴露的 UI 状态 */

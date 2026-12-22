@@ -3,8 +3,8 @@ package com.example.parkinglotnavigation.data
 import android.content.Context
 
 /**
- * 客户端本地偏好（与数据源无关）：导航设置、收藏、数据源选择、后端登录态。
- * 本地演示数据源与后端数据源共用同一份偏好，切换数据源不会丢失设置。
+ * 客户端本地偏好（与数据源无关）：导航设置、数据源选择、后台登录态。
+ * 收藏与预约记录已迁移到 Room（[com.example.parkinglotnavigation.data.local.ParkingDatabase]）。
  */
 class UserPreferences(context: Context) {
 
@@ -17,8 +17,8 @@ class UserPreferences(context: Context) {
         }.getOrDefault(DistanceUnit.METER),
         notifications = prefs.getBoolean(KEY_NOTIFY, true),
         dataSource = runCatching {
-            DataSourceType.valueOf(prefs.getString(KEY_SOURCE, null) ?: DataSourceType.LOCAL.name)
-        }.getOrDefault(DataSourceType.LOCAL)
+            DataSourceType.valueOf(prefs.getString(KEY_SOURCE, null) ?: DataSourceType.REMOTE.name)
+        }.getOrDefault(DataSourceType.REMOTE)
     )
 
     fun saveSettings(settings: AppSettings) {
@@ -28,12 +28,6 @@ class UserPreferences(context: Context) {
             .putBoolean(KEY_NOTIFY, settings.notifications)
             .putString(KEY_SOURCE, settings.dataSource.name)
             .apply()
-    }
-
-    fun favorites(): Set<String> = prefs.getStringSet(KEY_FAVORITES, null)?.toSet() ?: emptySet()
-
-    fun saveFavorites(favorites: Set<String>) {
-        prefs.edit().putStringSet(KEY_FAVORITES, favorites).apply()
     }
 
     fun token(): String? = prefs.getString(KEY_TOKEN, null)
@@ -77,7 +71,6 @@ class UserPreferences(context: Context) {
         const val KEY_UNIT = "distance_unit"
         const val KEY_NOTIFY = "notifications"
         const val KEY_SOURCE = "data_source"
-        const val KEY_FAVORITES = "favorites"
         const val KEY_TOKEN = "api_token"
         const val KEY_USER_PHONE = "user_phone"
         const val KEY_USER_NAME = "user_name"

@@ -50,9 +50,11 @@ fun ParkingApp(viewModel: AppViewModel) {
     ) {
         when (val screen = viewModel.currentScreen) {
             AppScreen.Login -> LoginScreen(
+                dataSource = viewModel.dataSourceType,
                 onPhoneLogin = viewModel::loginWithPhone,
                 onWechatLogin = viewModel::loginWithWechat,
                 onRequestCode = { viewModel.requestSmsCode(it) },
+                onSwitchDataSource = viewModel::switchDataSource,
                 loginBusy = viewModel.loginBusy,
                 loginError = viewModel.loginError
             )

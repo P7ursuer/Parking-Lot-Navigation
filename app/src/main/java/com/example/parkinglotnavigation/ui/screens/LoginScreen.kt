@@ -51,6 +51,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.parkinglotnavigation.data.DataSourceType
 import com.example.parkinglotnavigation.ui.components.AppIcons
 import com.example.parkinglotnavigation.ui.theme.Teal700
 import kotlinx.coroutines.delay
@@ -58,9 +59,11 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun LoginScreen(
+    dataSource: DataSourceType,
     onPhoneLogin: (phone: String, code: String) -> Unit,
     onWechatLogin: () -> Unit,
     onRequestCode: (phone: String) -> Unit,
+    onSwitchDataSource: (DataSourceType) -> Unit,
     loginBusy: Boolean,
     loginError: String?
 ) {
@@ -241,6 +244,37 @@ fun LoginScreen(
                         Spacer(Modifier.width(8.dp))
                         Text("微信一键登录")
                     }
+
+                    Spacer(Modifier.height(12.dp))
+                    HorizontalDivider()
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = "当前数据源",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = if (dataSource == DataSourceType.REMOTE) {
+                                    "后台管理系统 · Spring Boot + MySQL"
+                                } else {
+                                    "本地演示数据 · 离线可用"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        TextButton(
+                            onClick = {
+                                onSwitchDataSource(
+                                    if (dataSource == DataSourceType.REMOTE) DataSourceType.LOCAL else DataSourceType.REMOTE
+                                )
+                            }
+                        ) {
+                            Text(if (dataSource == DataSourceType.REMOTE) "改用本地数据" else "连接后台")
+                        }
+                    }
                 }
             }
 
@@ -251,7 +285,12 @@ fun LoginScreen(
                 color = Teal700.copy(alpha = 0.06f)
             ) {
                 Text(
-                    text = "演示说明：验证码固定为 $DEMO_CODE；可在「我的 - 设置」中切换本地演示数据与后端接口。",
+                    text = if (dataSource == DataSourceType.REMOTE) {
+                        "演示说明：验证码固定为 $DEMO_CODE；后台数据源需先启动「停车场后台管理系统」" +
+                            "（默认 http://127.0.0.1:8080，可执行 adb reverse tcp:8080 tcp:8080 映射端口）。"
+                    } else {
+                        "演示说明：验证码固定为 $DEMO_CODE；当前使用内置演示数据，无需启动后台服务。"
+                    },
                     modifier = Modifier.padding(14.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant

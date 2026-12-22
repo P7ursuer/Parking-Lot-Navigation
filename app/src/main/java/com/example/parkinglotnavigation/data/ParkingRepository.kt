@@ -1,6 +1,7 @@
 package com.example.parkinglotnavigation.data
 
 import android.content.Context
+import com.example.parkinglotnavigation.data.local.ParkingLocalStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -12,14 +13,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import org.json.JSONArray
-import org.json.JSONObject
 import java.util.UUID
 import kotlin.random.Random
 
 /**
- * 本地演示数据源：负责车位状态实时刷新（≤5 秒）、预约生命周期、本地持久化。
- * 未接入后端时使用该实现（设置 - 数据源 - 本地演示数据）。
+ * 本地演示数据源：未启动后台管理系统时使用。
+ *
+ * 车位状态模拟刷新、预约生命周期仍在本地完成，但预约与收藏已经落到 Room 数据库
+ * （[ParkingLocalStore]），不再把整份状态序列化成 JSON 塞进 SharedPreferences。
  */
 class ParkingRepository(context: Context) : ParkingDataSource {
 
@@ -27,17 +28,28 @@ class ParkingRepository(context: Context) : ParkingDataSource {
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val userPrefs = UserPreferences(context)
+    private val store = ParkingLocalStore(context)
     private val lots: List<ParkingLot> = MockParkingData.lots()
 
-    private val _state = MutableStateFlow(loadInitialState())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    private val _state = MutableStateFlow(
+        ParkingState(
+            lots = lots,
+            spotStatuses = MockParkingData.initialStatuses(lots),
+            reservations = emptyList(),
+            favorites = emptySet(),
+            settings = userPrefs.settings(),
+            user = userPrefs.user()
+        )
+    )
     override val state: StateFlow<ParkingState> = _state.asStateFlow()
 
     private val _syncStatus = MutableStateFlow(SyncStatus.LOCAL)
     override val syncStatus: StateFlow<SyncStatus> = _syncStatus.asStateFlow()
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-
     init {
+        scope.launch { restoreLocalData() }
         // 车位状态实时刷新：每 5 秒同步一次，满足“刷新延迟 ≤ 5 秒”的要求
         scope.launch {
             while (isActive) {
@@ -54,6 +66,25 @@ class ParkingRepository(context: Context) : ParkingDataSource {
         }
     }
 
+    /** 从 Room 读取收藏与历史预约，首次启动时写入两条演示记录 */
+    private suspend fun restoreLocalData() {
+        store.expireReservations(DataSourceType.LOCAL)
+        if (store.reservationCount(DataSourceType.LOCAL) == 0 && !prefs.getBoolean(KEY_SEEDED, false)) {
+            seedHistory().forEach { store.upsertReservation(DataSourceType.LOCAL, it) }
+            prefs.edit().putBoolean(KEY_SEEDED, true).apply()
+        }
+        val reservations = store.reservations(DataSourceType.LOCAL)
+        val favorites = store.favorites()
+        val now = System.currentTimeMillis()
+        _state.update { current ->
+            val statuses = current.spotStatuses.toMutableMap()
+            reservations
+                .filter { it.status == ReservationStatus.ACTIVE && it.expiresAt > now }
+                .forEach { statuses[it.spotId] = SpotStatus.RESERVED_MINE }
+            current.copy(reservations = reservations, favorites = favorites, spotStatuses = statuses)
+        }
+    }
+
     // ---------------------------------------------------------------- 账号
 
     override suspend fun login(phone: String, code: String, method: LoginMethod): Result<UserSession> {
@@ -63,25 +94,27 @@ class ParkingRepository(context: Context) : ParkingDataSource {
             method = method,
             loginAt = System.currentTimeMillis()
         )
+        userPrefs.saveUser(session)
         _state.update { it.copy(user = session) }
-        persist()
         return Result.success(session)
     }
 
     override suspend fun logout() {
+        userPrefs.saveUser(null)
         _state.update { it.copy(user = null) }
-        persist()
     }
 
     // ---------------------------------------------------------------- 收藏
 
     override fun toggleFavorite(lotId: String) {
+        var favorite = false
         _state.update { current ->
             val favorites = current.favorites.toMutableSet()
-            if (!favorites.add(lotId)) favorites.remove(lotId)
+            favorite = favorites.add(lotId)
+            if (!favorite) favorites.remove(lotId)
             current.copy(favorites = favorites)
         }
-        userPrefs.saveFavorites(_state.value.favorites)
+        scope.launch { store.setFavorite(lotId, favorite) }
     }
 
     // ---------------------------------------------------------------- 设置
@@ -139,33 +172,33 @@ class ParkingRepository(context: Context) : ParkingDataSource {
                 spotStatuses = it.spotStatuses + (spot.id to SpotStatus.RESERVED_MINE)
             )
         }
-        persist()
+        store.upsertReservation(DataSourceType.LOCAL, reservation)
         return ReserveResult.Success(reservation)
     }
 
     override suspend fun cancelReservation(reservationId: String): Result<Unit> {
-        var spotId: String? = null
+        var cancelled: Reservation? = null
         _state.update { current ->
             val target = current.reservations.firstOrNull { it.id == reservationId } ?: return@update current
             if (target.status != ReservationStatus.ACTIVE) return@update current
-            spotId = target.spotId
-            val statuses = current.spotStatuses.toMutableMap()
-            statuses[target.spotId] = SpotStatus.FREE
+            cancelled = target
             current.copy(
                 reservations = current.reservations.map {
                     if (it.id == reservationId) it.copy(status = ReservationStatus.CANCELLED) else it
                 },
-                spotStatuses = statuses
+                spotStatuses = current.spotStatuses + (target.spotId to SpotStatus.FREE)
             )
         }
-        if (spotId != null) persist()
+        cancelled?.let { store.updateReservationStatus(it.id, ReservationStatus.CANCELLED) }
         return Result.success(Unit)
     }
 
     /** 到达车位后视为已入场使用 */
     override suspend fun markArrived(reservationId: String): Result<Unit> {
+        var arrived: Reservation? = null
         _state.update { current ->
             val target = current.reservations.firstOrNull { it.id == reservationId } ?: return@update current
+            arrived = target
             current.copy(
                 reservations = current.reservations.map {
                     if (it.id == reservationId) it.copy(status = ReservationStatus.ARRIVED) else it
@@ -173,11 +206,9 @@ class ParkingRepository(context: Context) : ParkingDataSource {
                 spotStatuses = current.spotStatuses + (target.spotId to SpotStatus.OCCUPIED)
             )
         }
-        persist()
+        arrived?.let { store.updateReservationStatus(it.id, ReservationStatus.ARRIVED) }
         return Result.success(Unit)
     }
-
-    fun activeReservationOf(lotId: String): Reservation? = _state.value.activeReservation(lotId)
 
     override fun close() {
         scope.cancel()
@@ -227,8 +258,7 @@ class ParkingRepository(context: Context) : ParkingDataSource {
 
     private fun releaseExpiredReservations() {
         val now = System.currentTimeMillis()
-        val snapshot = _state.value
-        val expired = snapshot.reservations.filter {
+        val expired = _state.value.reservations.filter {
             it.status == ReservationStatus.ACTIVE && it.expiresAt <= now
         }
         if (expired.isEmpty()) return
@@ -247,128 +277,7 @@ class ParkingRepository(context: Context) : ParkingDataSource {
                 spotStatuses = statuses
             )
         }
-        persist()
-    }
-
-    // ---------------------------------------------------------------- 持久化
-
-    private fun loadInitialState(): ParkingState {
-        val statuses = MockParkingData.initialStatuses(lots).toMutableMap()
-        val raw = prefs.getString(KEY_STATE, null)
-        if (raw.isNullOrBlank()) {
-            return ParkingState(
-                lots = lots,
-                spotStatuses = statuses,
-                reservations = seedHistory(),
-                favorites = userPrefs.favorites(),
-                settings = userPrefs.settings(),
-                user = null
-            )
-        }
-        return runCatching {
-            val json = JSONObject(raw)
-            val reservations = mutableListOf<Reservation>()
-            val array = json.optJSONArray("reservations") ?: JSONArray()
-            val now = System.currentTimeMillis()
-            for (i in 0 until array.length()) {
-                val item = array.getJSONObject(i)
-                val reservation = Reservation(
-                    id = item.getString("id"),
-                    lotId = item.getString("lotId"),
-                    lotName = item.getString("lotName"),
-                    floorId = item.getString("floorId"),
-                    floorName = item.getString("floorName"),
-                    spotId = item.getString("spotId"),
-                    spotCode = item.getString("spotCode"),
-                    createdAt = item.getLong("createdAt"),
-                    expiresAt = item.getLong("expiresAt"),
-                    status = runCatching {
-                        ReservationStatus.valueOf(item.getString("status"))
-                    }.getOrDefault(ReservationStatus.ACTIVE)
-                )
-                // 启动时补做一次超时释放
-                val normalized = if (reservation.status == ReservationStatus.ACTIVE && reservation.expiresAt <= now) {
-                    reservation.copy(status = ReservationStatus.EXPIRED)
-                } else {
-                    reservation
-                }
-                reservations += normalized
-                if (normalized.status == ReservationStatus.ACTIVE) {
-                    statuses[normalized.spotId] = SpotStatus.RESERVED_MINE
-                }
-            }
-
-            val favorites = userPrefs.favorites()
-            val settings = userPrefs.settings()
-
-            val userJson = json.optJSONObject("user")
-            val user = userJson?.let {
-                UserSession(
-                    phone = it.getString("phone"),
-                    nickname = it.getString("nickname"),
-                    method = runCatching { LoginMethod.valueOf(it.getString("method")) }
-                        .getOrDefault(LoginMethod.PHONE),
-                    loginAt = it.optLong("loginAt", now)
-                )
-            }
-
-            ParkingState(
-                lots = lots,
-                spotStatuses = statuses,
-                reservations = reservations,
-                favorites = favorites,
-                settings = settings,
-                user = user
-            )
-        }.getOrElse {
-            ParkingState(lots, statuses, seedHistory(), userPrefs.favorites(), userPrefs.settings(), null)
-        }
-    }
-
-    private fun persist() {
-        val snapshot = _state.value
-        runCatching {
-            val json = JSONObject()
-            val reservationsJson = JSONArray()
-            snapshot.reservations.forEach { reservation ->
-                reservationsJson.put(
-                    JSONObject().apply {
-                        put("id", reservation.id)
-                        put("lotId", reservation.lotId)
-                        put("lotName", reservation.lotName)
-                        put("floorId", reservation.floorId)
-                        put("floorName", reservation.floorName)
-                        put("spotId", reservation.spotId)
-                        put("spotCode", reservation.spotCode)
-                        put("createdAt", reservation.createdAt)
-                        put("expiresAt", reservation.expiresAt)
-                        put("status", reservation.status.name)
-                    }
-                )
-            }
-            json.put("reservations", reservationsJson)
-            json.put("favorites", JSONArray(snapshot.favorites.toList()))
-            snapshot.user?.let { user ->
-                json.put(
-                    "user",
-                    JSONObject().apply {
-                        put("phone", user.phone)
-                        put("nickname", user.nickname)
-                        put("method", user.method.name)
-                        put("loginAt", user.loginAt)
-                    }
-                )
-            }
-            json.put(
-                "settings",
-                JSONObject().apply {
-                    put("voiceGuidance", snapshot.settings.voiceGuidance)
-                    put("distanceUnit", snapshot.settings.distanceUnit.name)
-                    put("notifications", snapshot.settings.notifications)
-                }
-            )
-            prefs.edit().putString(KEY_STATE, json.toString()).apply()
-        }
+        scope.launch { store.expireReservations(DataSourceType.LOCAL) }
     }
 
     /** 首次启动时写入两条历史记录，便于演示“预约记录” */
@@ -408,6 +317,6 @@ class ParkingRepository(context: Context) : ParkingDataSource {
 
     private companion object {
         const val PREFS = "parking_lot_navigation"
-        const val KEY_STATE = "app_state"
+        const val KEY_SEEDED = "demo_history_seeded"
     }
 }
