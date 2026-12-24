@@ -10,6 +10,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.parkinglotnavigation.BuildConfig
 import com.example.parkinglotnavigation.data.ApiClient
 import com.example.parkinglotnavigation.data.AppSettings
+import com.example.parkinglotnavigation.data.CaptchaChallenge
 import com.example.parkinglotnavigation.data.DistanceUnit
 import com.example.parkinglotnavigation.data.LoginMethod
 import com.example.parkinglotnavigation.data.ParkingState
@@ -25,6 +26,7 @@ import org.json.JSONObject
 
 sealed interface AppScreen {
     data object Login : AppScreen
+    data object Register : AppScreen
     data object Main : AppScreen
     data class ParkingDetail(val lotId: String) : AppScreen
     data class SpotMap(val lotId: String) : AppScreen
@@ -59,6 +61,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     var smsSending by mutableStateOf(false)
         private set
 
+    var registerBusy by mutableStateOf(false)
+        private set
+
+    var registerError by mutableStateOf<String?>(null)
+        private set
+
+    var captchaLoading by mutableStateOf(false)
+        private set
+
+    /** 当前图形验证码（一次性） */
+    var captcha by mutableStateOf<CaptchaChallenge?>(null)
+        private set
+
     /** 后端地址（来自 BuildConfig.API_BASE_URL，可在 gradle 用 -PAPI_BASE_URL 覆盖） */
     val serverUrl: String get() = BuildConfig.API_BASE_URL
 
@@ -72,7 +87,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // 后端返回 401（令牌失效）时自动回到登录页
         viewModelScope.launch {
             state.collect { snapshot ->
-                if (snapshot.user == null && currentScreen != AppScreen.Login) {
+                if (snapshot.user == null && currentScreen != AppScreen.Login &&
+                    currentScreen != AppScreen.Register
+                ) {
                     stack.clear()
                     stack += AppScreen.Login
                 }
@@ -132,6 +149,70 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun loginWithAccount(username: String, password: String) {
+        if (loginBusy) return
+        viewModelScope.launch {
+            loginBusy = true
+            loginError = null
+            val result = source.loginWithPassword(username, password)
+            loginBusy = false
+            result.onSuccess { enterHome() }
+            result.onFailure { loginError = it.message ?: "登录失败，请稍后重试" }
+        }
+    }
+
+    // ---------------------------------------------------------------- 注册
+
+    fun openRegister() {
+        loginError = null
+        registerError = null
+        navigate(AppScreen.Register)
+        refreshCaptcha()
+    }
+
+    fun refreshCaptcha() {
+        if (captchaLoading) return
+        viewModelScope.launch {
+            captchaLoading = true
+            source.fetchCaptcha()
+                .onSuccess { captcha = it }
+                .onFailure {
+                    captcha = null
+                    registerError = it.message ?: "图形验证码加载失败"
+                }
+            captchaLoading = false
+        }
+    }
+
+    /** 注册成功后直接建立会话并进入首页；失败时刷新图形验证码（一次有效） */
+    fun register(username: String, password: String, captchaCode: String, agreed: Boolean) {
+        if (registerBusy) return
+        val challenge = captcha
+        if (challenge == null) {
+            registerError = "图形验证码已失效，请点击刷新"
+            refreshCaptcha()
+            return
+        }
+        if (!agreed) {
+            registerError = "请先阅读并同意《用户协议》与《隐私政策》"
+            return
+        }
+        viewModelScope.launch {
+            registerBusy = true
+            registerError = null
+            val result = source.register(username, password, challenge.key, captchaCode)
+            registerBusy = false
+            result.onSuccess {
+                captcha = null
+                enterHome()
+            }
+            result.onFailure {
+                registerError = it.message ?: "注册失败，请稍后重试"
+                refreshCaptcha()
+            }
+        }
+    }
+
     /** 请求短信验证码；接口在开发环境会返回提示码，生产环境不返回 */
     fun requestSmsCode(phone: String) {
         if (smsSending) return
@@ -162,6 +243,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             source.logout()
             loginError = null
             smsHint = null
+            registerError = null
+            captcha = null
             stack.clear()
             stack += AppScreen.Login
         }

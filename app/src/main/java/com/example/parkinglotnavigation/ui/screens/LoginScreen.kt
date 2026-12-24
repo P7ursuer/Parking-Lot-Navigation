@@ -2,8 +2,10 @@
 
 package com.example.parkinglotnavigation.ui.screens
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,6 +21,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -52,12 +55,17 @@ import kotlinx.coroutines.delay
 @Composable
 fun LoginScreen(
     onPhoneLogin: (phone: String, code: String) -> Unit,
+    onAccountLogin: (username: String, password: String) -> Unit,
     onRequestCode: (phone: String) -> Unit,
+    onOpenRegister: () -> Unit,
     loginBusy: Boolean,
     loginError: String?,
     smsHint: String?,
     smsSending: Boolean
 ) {
+    var accountMode by rememberSaveable { mutableStateOf(true) }
+    var account by rememberSaveable { mutableStateOf("") }
+    var password by rememberSaveable { mutableStateOf("") }
     var phone by rememberSaveable { mutableStateOf("") }
     var code by rememberSaveable { mutableStateOf("") }
     var countdown by rememberSaveable { mutableIntStateOf(0) }
@@ -78,10 +86,18 @@ fun LoginScreen(
     }
 
     fun validate(): Boolean {
-        error = when {
-            !phone.matches(Regex("^1\\d{10}$")) -> "请输入正确的 11 位手机号"
-            code.length != 6 -> "请输入 6 位验证码"
-            else -> null
+        error = if (accountMode) {
+            when {
+                account.isBlank() -> "请输入账号"
+                password.isBlank() -> "请输入密码"
+                else -> null
+            }
+        } else {
+            when {
+                !phone.matches(Regex("^1\\d{10}$")) -> "请输入正确的 11 位手机号"
+                code.length != 6 -> "请输入 6 位验证码"
+                else -> null
+            }
         }
         return error == null
     }
@@ -134,58 +150,113 @@ fun LoginScreen(
             ) {
                 Column(Modifier.padding(20.dp)) {
                     Text(
-                        text = "手机号登录",
+                        text = "登录",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
-                    Spacer(Modifier.height(16.dp))
-                    OutlinedTextField(
-                        value = phone,
-                        onValueChange = {
-                            phone = it.filter(Char::isDigit).take(11)
-                            error = null
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("手机号") },
-                        leadingIcon = { Icon(AppIcons.Phone, contentDescription = null) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp)
-                    )
                     Spacer(Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = code,
-                        onValueChange = {
-                            code = it.filter(Char::isDigit).take(6)
-                            error = null
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("验证码") },
-                        leadingIcon = { Icon(AppIcons.Lock, contentDescription = null) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        trailingIcon = {
-                            TextButton(
-                                enabled = countdown == 0 && phone.length == 11 && !smsSending,
-                                onClick = {
-                                    countdown = 60
-                                    onRequestCode(phone)
-                                }
-                            ) {
-                                Text(if (countdown > 0) "${countdown}s" else if (smsSending) "发送中" else "获取验证码")
-                            }
-                        }
-                    )
-                    if (smsHint != null) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = "开发环境验证码：$smsHint",
-                            color = Teal700,
-                            style = MaterialTheme.typography.bodySmall
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        FilterChip(
+                            selected = accountMode,
+                            onClick = {
+                                accountMode = true
+                                error = null
+                            },
+                            label = { Text("账号密码") }
+                        )
+                        FilterChip(
+                            selected = !accountMode,
+                            onClick = {
+                                accountMode = false
+                                error = null
+                            },
+                            label = { Text("手机验证码") }
                         )
                     }
+                    Spacer(Modifier.height(12.dp))
+
+                    if (accountMode) {
+                        OutlinedTextField(
+                            value = account,
+                            onValueChange = {
+                                account = it.trim().take(20)
+                                error = null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("账号") },
+                            leadingIcon = { Icon(AppIcons.Person, contentDescription = null) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        OutlinedTextField(
+                            value = password,
+                            onValueChange = {
+                                password = it.take(16)
+                                error = null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("密码") },
+                            leadingIcon = { Icon(AppIcons.Lock, contentDescription = null) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                    } else {
+                        OutlinedTextField(
+                            value = phone,
+                            onValueChange = {
+                                phone = it.filter(Char::isDigit).take(11)
+                                error = null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("手机号") },
+                            leadingIcon = { Icon(AppIcons.Phone, contentDescription = null) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        OutlinedTextField(
+                            value = code,
+                            onValueChange = {
+                                code = it.filter(Char::isDigit).take(6)
+                                error = null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("验证码") },
+                            leadingIcon = { Icon(AppIcons.Lock, contentDescription = null) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            trailingIcon = {
+                                TextButton(
+                                    enabled = countdown == 0 && phone.length == 11 && !smsSending,
+                                    onClick = {
+                                        countdown = 60
+                                        onRequestCode(phone)
+                                    }
+                                ) {
+                                    Text(
+                                        if (countdown > 0) "${countdown}s"
+                                        else if (smsSending) "发送中" else "获取验证码"
+                                    )
+                                }
+                            }
+                        )
+                        if (smsHint != null) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "开发环境验证码：$smsHint",
+                                color = Teal700,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+
                     if (message != null) {
                         Spacer(Modifier.height(8.dp))
                         Text(
@@ -198,7 +269,8 @@ fun LoginScreen(
                     Button(
                         onClick = {
                             if (!validate()) return@Button
-                            onPhoneLogin(phone, code)
+                            if (accountMode) onAccountLogin(account, password)
+                            else onPhoneLogin(phone, code)
                         },
                         enabled = !loginBusy,
                         modifier = Modifier
@@ -214,7 +286,22 @@ fun LoginScreen(
                             )
                             Spacer(Modifier.size(10.dp))
                         }
-                        Text("登录 / 注册")
+                        Text("登录")
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "还没有账号？",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        TextButton(onClick = onOpenRegister) {
+                            Text("立即注册")
+                        }
                     }
                 }
             }

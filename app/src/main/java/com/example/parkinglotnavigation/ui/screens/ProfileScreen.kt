@@ -118,7 +118,9 @@ fun ProfileContent(
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = user?.let { maskPhone(it.phone) } ?: "",
+                            text = user?.let {
+                                if (it.account.isNotBlank()) it.account else maskPhone(it.phone)
+                            } ?: "",
                             color = Color.White.copy(alpha = 0.85f),
                             style = MaterialTheme.typography.bodySmall
                         )
@@ -128,7 +130,11 @@ fun ProfileContent(
                         color = Color.White.copy(alpha = 0.18f)
                     ) {
                         Text(
-                            text = if (user?.method == LoginMethod.WECHAT) "微信账号" else "手机号登录",
+                            text = when (user?.method) {
+                                LoginMethod.WECHAT -> "微信账号"
+                                LoginMethod.ACCOUNT -> "账号登录"
+                                else -> "手机号登录"
+                            },
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                             color = Color.White,
                             style = MaterialTheme.typography.labelSmall

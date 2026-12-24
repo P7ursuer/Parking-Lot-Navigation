@@ -29,6 +29,7 @@ import com.example.parkinglotnavigation.ui.screens.LoginScreen
 import com.example.parkinglotnavigation.ui.screens.MainScreen
 import com.example.parkinglotnavigation.ui.screens.OutdoorNavigationScreen
 import com.example.parkinglotnavigation.ui.screens.ParkingDetailScreen
+import com.example.parkinglotnavigation.ui.screens.RegisterScreen
 import com.example.parkinglotnavigation.ui.screens.SettingsScreen
 import com.example.parkinglotnavigation.ui.screens.SpotMapScreen
 import com.example.parkinglotnavigation.util.distanceMeters
@@ -87,11 +88,23 @@ fun ParkingApp(viewModel: AppViewModel) {
         when (val screen = viewModel.currentScreen) {
             AppScreen.Login -> LoginScreen(
                 onPhoneLogin = viewModel::loginWithPhone,
+                onAccountLogin = viewModel::loginWithAccount,
                 onRequestCode = { viewModel.requestSmsCode(it) },
+                onOpenRegister = viewModel::openRegister,
                 loginBusy = viewModel.loginBusy,
                 loginError = viewModel.loginError,
                 smsHint = viewModel.smsHint,
                 smsSending = viewModel.smsSending
+            )
+
+            AppScreen.Register -> RegisterScreen(
+                captcha = viewModel.captcha,
+                captchaLoading = viewModel.captchaLoading,
+                registerBusy = viewModel.registerBusy,
+                registerError = viewModel.registerError,
+                onRefreshCaptcha = viewModel::refreshCaptcha,
+                onBack = viewModel::back,
+                onRegister = viewModel::register
             )
 
             AppScreen.Main -> MainScreen(
