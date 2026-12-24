@@ -91,10 +91,10 @@ fun IndoorNavigationScreen(
     onArrived: () -> Unit,
     onVoiceToggle: (Boolean) -> Unit
 ) {
-    val floor = lot.floors.firstOrNull { it.id == reservation.floorId } ?: lot.floors.first()
-    val targetSpot = floor.spots.firstOrNull { it.id == reservation.spotId }
+    val floor = lot.floors.firstOrNull { it.id == reservation.floorId } ?: lot.floors.firstOrNull()
+    val targetSpot = floor?.spots?.firstOrNull { it.id == reservation.spotId }
 
-    if (targetSpot == null) {
+    if (floor == null || targetSpot == null) {
         Scaffold(
             topBar = { AppTopBar(title = "室内导航", onBack = onExit) }
         ) { padding ->
@@ -106,7 +106,10 @@ fun IndoorNavigationScreen(
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text("未找到预约车位", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    if (floor == null) "该车场室内导航尚未配置，请联系停车场运营方" else "未找到预约车位",
+                    style = MaterialTheme.typography.titleMedium
+                )
                 Spacer(Modifier.height(8.dp))
                 Text(
                     "车位数据可能已更新，请重新选择车位预约。",
@@ -125,8 +128,6 @@ fun IndoorNavigationScreen(
         IndoorRouter.plan(floor, floor.entryNodeId, targetSpot)
     }
     var route by remember { mutableStateOf<IndoorRoute?>(initialRoute) }
-    var simulatedTraveled by remember { mutableFloatStateOf(0f) }
-    var signalLost by remember { mutableStateOf(false) }
     var arrived by remember { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
 
@@ -135,7 +136,7 @@ fun IndoorNavigationScreen(
     val scope = rememberCoroutineScope()
     val announcedSteps = remember { mutableSetOf<Int>() }
 
-    // 蓝牙信标室内定位：优先真实定位，未发现信标时回退到模拟轨迹
+    // 室内定位只信真实信标信号：无信号时保持等待状态，不做轨迹推演
     val beaconService = rememberBeaconPositioningService()
     val beaconPosition by beaconService.position.collectAsState()
     val beaconSignal by beaconService.hasSignal.collectAsState()
@@ -154,21 +155,12 @@ fun IndoorNavigationScreen(
         if (bleGranted) beaconService.start(floor.beacons) else beaconService.stop()
     }
 
-    // 无信标信号时的回退：模拟沿路线推进
-    LaunchedEffect(route, signalLost, beaconSignal) {
-        val planned = route ?: return@LaunchedEffect
-        if (signalLost || beaconSignal) return@LaunchedEffect
-        while (simulatedTraveled < planned.totalDistance) {
-            delay(200)
-            simulatedTraveled = (simulatedTraveled + 0.9f).coerceAtMost(planned.totalDistance)
-        }
-    }
-
+    val signalLost = !beaconSignal
     val beaconPos = beaconPosition
-    val traveled = if (beaconSignal && beaconPos != null && !signalLost) {
-        route?.projectedTraveled(beaconPos.x, beaconPos.y) ?: simulatedTraveled
+    val traveled = if (beaconSignal && beaconPos != null) {
+        route?.projectedTraveled(beaconPos.x, beaconPos.y) ?: 0f
     } else {
-        simulatedTraveled
+        0f
     }
 
     val position = route?.positionAt(traveled)
@@ -207,7 +199,7 @@ fun IndoorNavigationScreen(
         }
     }
 
-    val arrivalReached = route != null && remaining <= 5f && !signalLost
+    val arrivalReached = route != null && beaconSignal && remaining <= 5f
     LaunchedEffect(arrivalReached) {
         if (arrivalReached && !arrived) {
             arrived = true
@@ -217,8 +209,12 @@ fun IndoorNavigationScreen(
         }
     }
 
-    fun simulateDeviation() {
-        val current = position ?: return
+    fun replanFromCurrent() {
+        val current = position
+        if (current == null) {
+            scope.launch { snackbarHostState.showSnackbar("暂无室内定位信号，无法重新规划") }
+            return
+        }
         val replanned = IndoorRouter.planFromPosition(
             floor = floor,
             x = current.x + 16f,
@@ -227,10 +223,9 @@ fun IndoorNavigationScreen(
         )
         if (replanned != null) {
             route = replanned
-            simulatedTraveled = 0f
             announcedSteps.clear()
-            scope.launch { snackbarHostState.showSnackbar("检测到偏离路线，已自动重新规划") }
-            if (voiceEnabled) voice.speak("您已偏离路线，已为您重新规划")
+            scope.launch { snackbarHostState.showSnackbar("已根据当前位置重新规划路线") }
+            if (voiceEnabled) voice.speak("已根据当前位置重新规划路线")
         }
     }
 
@@ -249,25 +244,10 @@ fun IndoorNavigationScreen(
                         onDismissRequest = { menuExpanded = false }
                     ) {
                         DropdownMenuItem(
-                            text = { Text("模拟偏离路线") },
+                            text = { Text("手动确认已到达") },
                             onClick = {
                                 menuExpanded = false
-                                simulateDeviation()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(if (signalLost) "恢复定位信号" else "模拟信号丢失") },
-                            onClick = {
-                                menuExpanded = false
-                                if (signalLost) {
-                                    signalLost = false
-                                    if (voiceEnabled) voice.speak("定位信号已恢复")
-                                } else {
-                                    signalLost = true
-                                    if (voiceEnabled) {
-                                        voice.speak("室内信号较弱，请根据车位编号和场内指示牌行驶")
-                                    }
-                                }
+                                arrived = true
                             }
                         )
                     }
@@ -344,8 +324,7 @@ fun IndoorNavigationScreen(
                     statuses = spotStatuses,
                     targetSpotId = targetSpot.id,
                     route = route,
-                    userPosition = if (signalLost) null else position,
-                    modifier = Modifier
+                    userPosition = if (signalLost) null else position,                    modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(floor.width / floor.height)
                 )
@@ -369,9 +348,8 @@ fun IndoorNavigationScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     InfoChip(
                         text = when {
-                            signalLost -> "定位：信号弱"
-                            beaconSignal -> "定位：蓝牙信标"
-                            else -> "定位：模拟信标（演示）"
+                            signalLost -> "定位：等待信标信号"
+                            else -> "定位：蓝牙信标"
                         },
                         container = if (signalLost) Color(0xFFFEF3C7) else Teal100,
                         contentColor = if (signalLost) Color(0xFFB45309) else Teal700
@@ -399,7 +377,7 @@ fun IndoorNavigationScreen(
                     Text(if (voiceEnabled) "语音已开启" else "语音已关闭")
                 }
                 OutlinedButton(
-                    onClick = { simulateDeviation() },
+                    onClick = { replanFromCurrent() },
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp),
