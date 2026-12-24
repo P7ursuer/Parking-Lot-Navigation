@@ -2,9 +2,6 @@ package com.example.parkinglotnavigation.data
 
 import android.content.Context
 import android.util.Log
-import com.example.parkinglotnavigation.data.local.CachedFloorEntity
-import com.example.parkinglotnavigation.data.local.CachedLotEntity
-import com.example.parkinglotnavigation.data.local.CachedSpotEntity
 import com.example.parkinglotnavigation.data.local.ParkingLocalStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,12 +20,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * 后台数据源：登录、车位实时状态、预约全部走「停车场后台管理系统」的 /api/app 接口
- * （Spring Boot + MySQL，默认 8080 端口）。
+ * 后台数据源：车场、楼层、车位几何、路网、设施与信标全部来自
+ * /api/app/bootstrap 配置包，车位状态来自 /api/app/status 状态包。
  *
- * - 车场/楼层/车位状态由后台下发并写入 Room 缓存，断网时先展示上次快照；
- * - 室内几何（车道、路网、车位坐标）仍取自本地 [MockParkingData]，两边共用同一套车位主键；
- * - 每 5 秒轮询 /api/app/snapshot 获取最新状态与我的预约。
+ * - 配置包按全局 rev 判断是否变化，变化时整体重建 Room 缓存；
+ * - 状态包 5 秒轮询并携带 If-None-Match，服务端返回 304 时复用本地状态；
+ * - 无网络时先展示 Room 中上次配置包与状态，客户端不内置任何车场数据。
  */
 class RemoteParkingDataSource(
     context: Context,
@@ -36,23 +33,23 @@ class RemoteParkingDataSource(
     private val baseUrl: String
 ) : ParkingDataSource {
 
-    override val kind: DataSourceType = DataSourceType.REMOTE
-
     private val client = ApiClient(baseUrl)
     private val store = ParkingLocalStore(context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val localLots = MockParkingData.lots()
     private var token: String? = preferences.token()
     private var pollingJob: Job? = null
+    private var statusEtag: String? = null
+    private var pollCount = 0
 
     private val _state = MutableStateFlow(
         ParkingState(
-            lots = localLots,
+            lots = emptyList(),
             spotStatuses = emptyMap(),
             reservations = emptyList(),
             favorites = emptySet(),
             settings = preferences.settings(),
-            user = preferences.user().takeIf { token != null }
+            user = preferences.user().takeIf { token != null },
+            configRev = preferences.configRev()
         )
     )
     override val state: StateFlow<ParkingState> = _state.asStateFlow()
@@ -61,50 +58,67 @@ class RemoteParkingDataSource(
     override val syncStatus: StateFlow<SyncStatus> = _syncStatus.asStateFlow()
 
     init {
-        scope.launch { restoreCache() }
-        if (token != null) startPolling()
+        scope.launch {
+            restoreCache()
+            syncConfig()
+            if (token != null) startPolling()
+        }
     }
 
     // ---------------------------------------------------------------- 离线缓存
 
-    /** 启动时先用 Room 里的上次快照与预约渲染，随后由轮询覆盖 */
     private suspend fun restoreCache() {
         val favorites = store.favorites()
-        _state.update { it.copy(favorites = favorites) }
-
-        if (_state.value.spotStatuses.isNotEmpty()) return
         val cachedLots = store.cachedLots()
-        val cachedSpots = store.cachedSpots()
-        val reservations = store.reservations(DataSourceType.REMOTE)
-        if (cachedLots.isEmpty() && reservations.isEmpty()) return
-
-        val geometry = localLots.associateBy { it.id }
-        val restoredLots = cachedLots.mapNotNull { cached ->
-            geometry[cached.id]?.let { local ->
-                local.copy(
-                    name = cached.name,
-                    address = cached.address,
-                    distanceMeters = cached.distanceMeters,
-                    openHours = cached.openHours,
-                    priceDescription = cached.priceDescription,
-                    tags = cached.tags.split("|").filter { it.isNotBlank() }.ifEmpty { local.tags },
-                    latitude = cached.latitude,
-                    longitude = cached.longitude,
-                    entranceName = cached.entranceName,
-                    geoFenceMeters = cached.geoFenceMeters,
-                    entryFloorId = cached.entryFloorId
-                )
-            }
-        }
-        val statuses = cachedSpots.associate { spot ->
-            spot.id to runCatching { SpotStatus.valueOf(spot.status) }.getOrDefault(SpotStatus.FREE)
-        }
+        val statuses = store.cachedStatuses()
+        val reservations = store.reservations()
         _state.update {
             it.copy(
-                lots = restoredLots.ifEmpty { localLots },
+                lots = cachedLots,
                 spotStatuses = statuses,
+                favorites = favorites,
                 reservations = reservations
             )
+        }
+    }
+
+    // ---------------------------------------------------------------- 配置包
+
+    /** 拉取配置包；版本未变化时服务端返回 full=false，直接复用本地缓存 */
+    private suspend fun syncConfig() {
+        try {
+            val rev = preferences.configRev()
+            val path = if (rev == null) "/api/app/bootstrap" else "/api/app/bootstrap?rev=$rev"
+            val json = withContext(Dispatchers.IO) { client.get(path, token) }
+            val full = json.optBoolean("full", false)
+            val serverRev = json.optLong("rev", -1L)
+            if (full) {
+                val lots = parseLots(json)
+                val statuses = parseBootstrapStatuses(json)
+                val holdMinutes = json.optInt("reservationHoldMinutes", _state.value.reservationHoldMinutes)
+                    .takeIf { it > 0 } ?: _state.value.reservationHoldMinutes
+                store.saveConfig(lots)
+                if (statuses.isNotEmpty()) store.saveStatuses(statuses)
+                if (serverRev >= 0) preferences.saveConfigRev(serverRev)
+                statusEtag = null
+                _state.update {
+                    it.copy(
+                        lots = lots,
+                        spotStatuses = statuses,
+                        configRev = if (serverRev >= 0) serverRev else it.configRev,
+                        reservationHoldMinutes = holdMinutes
+                    )
+                }
+            } else if (serverRev >= 0) {
+                preferences.saveConfigRev(serverRev)
+                _state.update { it.copy(configRev = serverRev) }
+            }
+            if (token != null) _syncStatus.value = SyncStatus.ONLINE
+        } catch (e: ApiError) {
+            if (e.status == 401) clearSession() else _syncStatus.value = SyncStatus.OFFLINE
+        } catch (e: Exception) {
+            Log.w(TAG, "配置包拉取失败：${e.javaClass.simpleName}")
+            _syncStatus.value = SyncStatus.OFFLINE
         }
     }
 
@@ -114,126 +128,63 @@ class RemoteParkingDataSource(
         if (pollingJob?.isActive == true) return
         pollingJob = scope.launch {
             while (isActive) {
-                refreshOnce()
+                refreshStatus()
+                pollCount++
+                if (pollCount % RESERVATION_POLL_EVERY == 0) {
+                    refreshReservations()
+                }
                 delay(POLL_INTERVAL_MILLIS)
             }
         }
     }
 
-    private suspend fun refreshOnce() {
-        val current = token ?: return
-        _syncStatus.value = SyncStatus.SYNCING
+    private suspend fun refreshStatus() {
+        val current = token ?: run {
+            refreshReservations()
+            return
+        }
         try {
-            val json = withContext(Dispatchers.IO) { client.get("/api/app/snapshot", current) }
-            applySnapshot(json)
+            val response = withContext(Dispatchers.IO) {
+                client.getWithEtag("/api/app/status", current, statusEtag)
+            }
+            statusEtag = response.etag ?: statusEtag
+            val body = response.body
+            if (body != null) {
+                // 状态包携带配置版本：配置变更时立即重建几何缓存，无需等待冷启动
+                val serverRev = body.optLong("rev", -1L)
+                if (serverRev >= 0 && preferences.configRev() != serverRev) {
+                    syncConfig()
+                }
+                val statuses = parseStatuses(body)
+                if (statuses.isNotEmpty()) {
+                    _state.update { it.copy(spotStatuses = it.spotStatuses + statuses) }
+                    store.saveStatuses(statuses)
+                }
+            }
             _syncStatus.value = SyncStatus.ONLINE
         } catch (e: ApiError) {
-            if (e.status == 401) {
-                clearSession()
-            } else {
-                _syncStatus.value = SyncStatus.OFFLINE
-            }
+            if (e.status == 401) clearSession() else _syncStatus.value = SyncStatus.OFFLINE
         } catch (e: Exception) {
             _syncStatus.value = SyncStatus.OFFLINE
         }
     }
 
-    private suspend fun applySnapshot(json: JSONObject) {
-        val now = System.currentTimeMillis()
-        val geometry = localLots.associateBy { it.id }
-        val statuses = mutableMapOf<String, SpotStatus>()
-        val parsedLots = mutableListOf<ParkingLot>()
-        val cachedLots = mutableListOf<CachedLotEntity>()
-        val cachedFloors = mutableListOf<CachedFloorEntity>()
-        val cachedSpots = mutableListOf<CachedSpotEntity>()
-
-        val lotsArray = json.optJSONArray("lots") ?: JSONArray()
-        for (i in 0 until lotsArray.length()) {
-            val lotJson = lotsArray.getJSONObject(i)
-            val local = geometry[lotJson.optString("id")] ?: continue
-            val lot = local.copy(
-                name = lotJson.optString("name", local.name),
-                address = lotJson.optString("address", local.address),
-                distanceMeters = lotJson.optInt("distanceMeters", local.distanceMeters),
-                openHours = lotJson.optString("openHours", local.openHours),
-                priceDescription = lotJson.optString("priceDescription", local.priceDescription),
-                tags = lotJson.optJSONArray("tags")?.let { array -> List(array.length()) { array.getString(it) } }
-                    ?: local.tags,
-                latitude = lotJson.optDouble("latitude", local.latitude),
-                longitude = lotJson.optDouble("longitude", local.longitude),
-                entranceName = lotJson.optString("entranceName", local.entranceName),
-                geoFenceMeters = lotJson.optInt("geoFenceMeters", local.geoFenceMeters),
-                entryFloorId = lotJson.optString("entryFloorId", local.entryFloorId)
-            )
-            parsedLots += lot
-            cachedLots += CachedLotEntity(
-                id = lot.id,
-                name = lot.name,
-                address = lot.address,
-                openHours = lot.openHours,
-                priceDescription = lot.priceDescription,
-                tags = lot.tags.joinToString("|"),
-                latitude = lot.latitude,
-                longitude = lot.longitude,
-                entranceName = lot.entranceName,
-                geoFenceMeters = lot.geoFenceMeters,
-                distanceMeters = lot.distanceMeters,
-                entryFloorId = lot.entryFloorId,
-                updatedAt = now
-            )
-
-            val floorsArray = lotJson.optJSONArray("floors") ?: JSONArray()
-            for (f in 0 until floorsArray.length()) {
-                val floorJson = floorsArray.getJSONObject(f)
-                val floorId = floorJson.optString("id").takeIf { it.isNotBlank() } ?: continue
-                val localFloor = local.floors.firstOrNull { it.id == floorId }
-                val floorName = floorJson.optString("name", localFloor?.name ?: floorId)
-                val spotsArray = floorJson.optJSONArray("spots") ?: JSONArray()
-                var freeSpots = 0
-                for (s in 0 until spotsArray.length()) {
-                    val spotJson = spotsArray.getJSONObject(s)
-                    val spotId = spotJson.optString("id").takeIf { it.isNotBlank() } ?: continue
-                    val status = parseSpotStatus(spotJson.optString("status"))
-                    statuses[spotId] = status
-                    if (status == SpotStatus.FREE) freeSpots++
-                    cachedSpots += CachedSpotEntity(
-                        id = spotId,
-                        lotId = lot.id,
-                        floorId = floorId,
-                        code = spotJson.optString("code"),
-                        status = status.name,
-                        updatedAt = now
-                    )
-                }
-                cachedFloors += CachedFloorEntity(
-                    lotId = lot.id,
-                    id = floorId,
-                    name = floorName,
-                    totalSpots = spotsArray.length(),
-                    freeSpots = freeSpots,
-                    sortOrder = f
-                )
+    private suspend fun refreshReservations() {
+        val current = token ?: return
+        try {
+            val json = withContext(Dispatchers.IO) { client.get("/api/app/me", current) }
+            val reservations = mutableListOf<Reservation>()
+            val array = json.optJSONArray("reservations") ?: JSONArray()
+            for (i in 0 until array.length()) {
+                parseReservation(array.getJSONObject(i))?.let { reservations += it }
             }
-        }
-
-        val reservations = mutableListOf<Reservation>()
-        val reservationsArray = json.optJSONArray("reservations") ?: JSONArray()
-        for (i in 0 until reservationsArray.length()) {
-            parseReservation(reservationsArray.getJSONObject(i))?.let { reservations += it }
-        }
-
-        _state.update { current ->
-            current.copy(
-                // 后台尚未配置对应车场时保留本地数据，避免把车位全部误判为空闲
-                lots = parsedLots.ifEmpty { current.lots },
-                spotStatuses = if (parsedLots.isEmpty()) current.spotStatuses else statuses,
-                reservations = reservations
-            )
-        }
-
-        if (parsedLots.isNotEmpty()) {
-            store.saveSnapshot(cachedLots, cachedFloors, cachedSpots)
-            store.replaceReservations(DataSourceType.REMOTE, reservations)
+            _state.update { it.copy(reservations = reservations) }
+            store.replaceReservations(reservations)
+            json.optJSONObject("user")?.let { preferences.saveUser(parseUser(it)) }
+        } catch (e: ApiError) {
+            if (e.status == 401) clearSession()
+        } catch (e: Exception) {
+            Log.w(TAG, "预约刷新失败：${e.javaClass.simpleName}")
         }
     }
 
@@ -253,8 +204,11 @@ class RemoteParkingDataSource(
             val user = parseUser(json.getJSONObject("user"))
             preferences.saveUser(user)
             // 换账号登录时清掉上一个账号的预约缓存，避免离线首屏串号
-            store.replaceReservations(DataSourceType.REMOTE, emptyList())
+            store.replaceReservations(emptyList())
             _state.update { it.copy(user = user, reservations = emptyList()) }
+            syncConfig()
+            refreshStatus()
+            refreshReservations()
             startPolling()
             Result.success(user)
         } catch (e: Exception) {
@@ -280,11 +234,12 @@ class RemoteParkingDataSource(
         pollingJob?.cancel()
         pollingJob = null
         token = null
+        statusEtag = null
         preferences.saveToken(null)
         preferences.saveUser(null)
         _syncStatus.value = SyncStatus.OFFLINE
         _state.update { it.copy(user = null, reservations = emptyList()) }
-        scope.launch { store.replaceReservations(DataSourceType.REMOTE, emptyList()) }
+        scope.launch { store.replaceReservations(emptyList()) }
     }
 
     private fun parseUser(json: JSONObject) = UserSession(
@@ -312,8 +267,9 @@ class RemoteParkingDataSource(
                     spotStatuses = state.spotStatuses + (reservation.spotId to SpotStatus.RESERVED_MINE)
                 )
             }
-            store.upsertReservation(DataSourceType.REMOTE, reservation)
-            refreshOnce()
+            store.upsertReservation(reservation)
+            refreshStatus()
+            refreshReservations()
             ReserveResult.Success(reservation)
         } catch (e: ApiError) {
             ReserveResult.Failure(e.message ?: "预约失败")
@@ -336,7 +292,7 @@ class RemoteParkingDataSource(
                 )
             }
             store.updateReservationStatus(reservationId, ReservationStatus.CANCELLED)
-            refreshOnce()
+            refreshStatus()
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)
@@ -357,7 +313,7 @@ class RemoteParkingDataSource(
                 )
             }
             store.updateReservationStatus(reservationId, ReservationStatus.ARRIVED)
-            refreshOnce()
+            refreshStatus()
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)
@@ -393,7 +349,223 @@ class RemoteParkingDataSource(
         scope.cancel()
     }
 
-    // ---------------------------------------------------------------- 解析
+    // ---------------------------------------------------------------- 配置包解析
+
+    private fun parseLots(json: JSONObject): List<ParkingLot> {
+        val array = json.optJSONArray("lots") ?: return emptyList()
+        val lots = mutableListOf<ParkingLot>()
+        for (i in 0 until array.length()) {
+            val lotJson = array.optJSONObject(i) ?: continue
+            val lotId = lotJson.optString("id").takeIf { it.isNotBlank() } ?: continue
+            val floors = mutableListOf<IndoorFloor>()
+            val floorsArray = lotJson.optJSONArray("floors") ?: JSONArray()
+            for (f in 0 until floorsArray.length()) {
+                val floorJson = floorsArray.optJSONObject(f) ?: continue
+                if (floorJson.optString("navStatus") != "PUBLISHED") continue
+                floors += parseFloor(floorJson, f)
+            }
+            lots += ParkingLot(
+                id = lotId,
+                name = lotJson.optString("name"),
+                address = lotJson.optString("address"),
+                distanceMeters = 0,
+                openHours = lotJson.optString("openHours"),
+                priceDescription = lotJson.optString("priceDescription"),
+                tags = lotJson.optJSONArray("tags")?.let { tags ->
+                    List(tags.length()) { tags.optString(it) }.filter { it.isNotBlank() }
+                } ?: emptyList(),
+                latitude = lotJson.optDouble("latitude", 0.0),
+                longitude = lotJson.optDouble("longitude", 0.0),
+                entranceName = lotJson.optString("entranceName"),
+                geoFenceMeters = lotJson.optInt("geoFenceMeters", 50),
+                floors = floors,
+                entryFloorId = lotJson.optString("entryFloorId").ifBlank { floors.firstOrNull()?.id.orEmpty() },
+                navEnabled = lotJson.optBoolean("navEnabled", false)
+            )
+        }
+        return lots
+    }
+
+    private fun parseFloor(json: JSONObject, index: Int): IndoorFloor {
+        val floorId = json.optString("id").ifBlank { "F$index" }
+        val nodesArray = json.optJSONArray("nodes") ?: JSONArray()
+        val nodes = mutableListOf<MapNode>()
+        var entryCode = ""
+        var exitCode = ""
+        for (i in 0 until nodesArray.length()) {
+            val node = nodesArray.optJSONObject(i) ?: continue
+            val code = node.optString("code").takeIf { it.isNotBlank() } ?: continue
+            when (node.optString("type")) {
+                "ENTRANCE" -> entryCode = code
+                "EXIT" -> exitCode = code
+            }
+            nodes += MapNode(code, node.optDouble("x", 0.0).toFloat(), node.optDouble("y", 0.0).toFloat())
+        }
+        val nodeIds = nodes.map { it.id }.toSet()
+
+        val edges = mutableListOf<MapEdge>()
+        val edgesArray = json.optJSONArray("edges") ?: JSONArray()
+        for (i in 0 until edgesArray.length()) {
+            val edge = edgesArray.optJSONObject(i) ?: continue
+            val from = edge.optString("from")
+            val to = edge.optString("to")
+            if (from in nodeIds && to in nodeIds) edges += MapEdge(from, to)
+        }
+        val nodeById = nodes.associateBy { it.id }
+        val lanes = edges.mapNotNull { edge ->
+            val from = nodeById[edge.from] ?: return@mapNotNull null
+            val to = nodeById[edge.to] ?: return@mapNotNull null
+            Lane(MapPoint(from.x, from.y), MapPoint(to.x, to.y), true)
+        }
+
+        val landmarks = mutableListOf<Landmark>()
+        val pillars = mutableListOf<Pillar>()
+        var elevatorX: Float? = null
+        val landmarksArray = json.optJSONArray("landmarks") ?: JSONArray()
+        for (i in 0 until landmarksArray.length()) {
+            val item = landmarksArray.optJSONObject(i) ?: continue
+            val type = item.optString("type").uppercase()
+            val x = item.optDouble("x", 0.0).toFloat()
+            val y = item.optDouble("y", 0.0).toFloat()
+            if (type == "PILLAR") {
+                pillars += Pillar(
+                    x,
+                    y,
+                    item.optDouble("width", 1.6).toFloat(),
+                    item.optDouble("height", 1.6).toFloat()
+                )
+                continue
+            }
+            val landmarkType = runCatching { LandmarkType.valueOf(type) }.getOrNull() ?: continue
+            if (landmarkType == LandmarkType.ELEVATOR) elevatorX = x
+            landmarks += Landmark(
+                landmarkType,
+                x,
+                y,
+                item.optString("label").ifBlank {
+                    when (landmarkType) {
+                        LandmarkType.ENTRANCE -> "入口"
+                        LandmarkType.EXIT -> "出口"
+                        LandmarkType.ELEVATOR -> "电梯厅"
+                        LandmarkType.STAIRS -> "楼梯"
+                    }
+                }
+            )
+        }
+
+        val beaconsArray = json.optJSONArray("beacons") ?: JSONArray()
+        val beacons = mutableListOf<Beacon>()
+        for (i in 0 until beaconsArray.length()) {
+            val beacon = beaconsArray.optJSONObject(i) ?: continue
+            val uuid = beacon.optString("uuid")
+            val major = beacon.optInt("major")
+            val minor = beacon.optInt("minor")
+            beacons += Beacon(
+                id = "${uuid}_${major}_${minor}",
+                floorId = floorId,
+                uuid = uuid,
+                major = major,
+                minor = minor,
+                x = beacon.optDouble("x", 0.0).toFloat(),
+                y = beacon.optDouble("y", 0.0).toFloat()
+            )
+        }
+
+        val plan = json.optJSONObject("plan")
+        val metersPerPx = plan?.optDouble("metersPerPx", 0.0)?.takeIf { it > 0 }?.toFloat()
+        val planWidthPx = plan?.optInt("widthPx", 0)?.takeIf { it > 0 }
+        val planHeightPx = plan?.optInt("heightPx", 0)?.takeIf { it > 0 }
+
+        val spotsArray = json.optJSONArray("spots") ?: JSONArray()
+        val spots = mutableListOf<Spot>()
+        for (i in 0 until spotsArray.length()) {
+            val item = spotsArray.optJSONObject(i) ?: continue
+            val id = item.optString("id").takeIf { it.isNotBlank() } ?: continue
+            spots += Spot(
+                id = id,
+                code = item.optString("code"),
+                floorId = floorId,
+                x = item.optDouble("x", 0.0).toFloat(),
+                y = item.optDouble("y", 0.0).toFloat(),
+                width = item.optDouble("width", 4.6).toFloat(),
+                height = item.optDouble("height", 7.0).toFloat(),
+                accessNodeId = item.optString("nodeCode").ifBlank { nodes.firstOrNull()?.id.orEmpty() },
+                charging = item.optString("type") == "CHARGING",
+                nearElevator = item.optBoolean("nearElevator", false),
+                positionDesc = item.optString("positionDesc")
+            )
+        }
+
+        val maxX = maxOf(
+            60f,
+            spots.maxOfOrNull { it.x + it.width }?.plus(5f) ?: 0f,
+            nodes.maxOfOrNull { it.x }?.plus(5f) ?: 0f
+        )
+        val maxY = maxOf(
+            40f,
+            spots.maxOfOrNull { it.y + it.height }?.plus(5f) ?: 0f,
+            nodes.maxOfOrNull { it.y }?.plus(5f) ?: 0f
+        )
+        val width = if (metersPerPx != null && planWidthPx != null) maxOf(planWidthPx * metersPerPx, maxX) else maxX
+        val height = if (metersPerPx != null && planHeightPx != null) maxOf(planHeightPx * metersPerPx, maxY) else maxY
+
+        val entryNode = json.optString("entryNodeCode").ifBlank {
+            entryCode.ifBlank { nodes.firstOrNull()?.id.orEmpty() }
+        }
+        val exitNode = json.optString("exitNodeCode").ifBlank {
+            exitCode.ifBlank { nodes.lastOrNull()?.id.orEmpty() }
+        }
+
+        return IndoorFloor(
+            id = floorId,
+            name = json.optString("name", floorId),
+            width = width,
+            height = height,
+            spots = spots,
+            lanes = lanes,
+            pillars = pillars,
+            landmarks = landmarks,
+            nodes = nodes,
+            edges = edges,
+            beacons = beacons,
+            entryNodeId = entryNode,
+            exitNodeId = exitNode,
+            elevatorX = elevatorX ?: width * 0.4f,
+            sortOrder = json.optInt("sort", index),
+            planImageUrl = plan?.optString("imageUrl")?.takeIf { it.isNotBlank() },
+            planWidthPx = planWidthPx,
+            planHeightPx = planHeightPx,
+            metersPerPx = metersPerPx
+        )
+    }
+
+    private fun parseBootstrapStatuses(json: JSONObject): Map<String, SpotStatus> {
+        val statuses = mutableMapOf<String, SpotStatus>()
+        val lots = json.optJSONArray("lots") ?: return statuses
+        for (i in 0 until lots.length()) {
+            val floors = lots.optJSONObject(i)?.optJSONArray("floors") ?: continue
+            for (f in 0 until floors.length()) {
+                val spots = floors.optJSONObject(f)?.optJSONArray("spots") ?: continue
+                for (s in 0 until spots.length()) {
+                    val spot = spots.optJSONObject(s) ?: continue
+                    val id = spot.optString("id").takeIf { it.isNotBlank() } ?: continue
+                    statuses[id] = parseSpotStatus(spot.optString("status"))
+                }
+            }
+        }
+        return statuses
+    }
+
+    private fun parseStatuses(json: JSONObject): Map<String, SpotStatus> {
+        val statuses = mutableMapOf<String, SpotStatus>()
+        val spots = json.optJSONArray("spots") ?: return statuses
+        for (i in 0 until spots.length()) {
+            val item = spots.optJSONObject(i) ?: continue
+            val id = item.optString("id").takeIf { it.isNotBlank() } ?: continue
+            statuses[id] = parseSpotStatus(item.optString("status"))
+        }
+        return statuses
+    }
 
     private fun parseSpotStatus(raw: String): SpotStatus = when (raw) {
         "OCCUPIED" -> SpotStatus.OCCUPIED
@@ -422,5 +594,6 @@ class RemoteParkingDataSource(
     private companion object {
         const val TAG = "RemoteParking"
         const val POLL_INTERVAL_MILLIS = 5_000L
+        const val RESERVATION_POLL_EVERY = 6
     }
 }

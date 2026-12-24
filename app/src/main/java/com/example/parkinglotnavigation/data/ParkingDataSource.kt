@@ -2,8 +2,8 @@ package com.example.parkinglotnavigation.data
 
 import kotlinx.coroutines.flow.StateFlow
 
-/** 与后端的连接状态，本地演示数据源固定为 [SyncStatus.LOCAL] */
-enum class SyncStatus { LOCAL, SYNCING, ONLINE, OFFLINE }
+/** 与后台的连接状态 */
+enum class SyncStatus { SYNCING, ONLINE, OFFLINE }
 
 sealed interface ReserveResult {
     data class Success(val reservation: Reservation) : ReserveResult
@@ -11,12 +11,10 @@ sealed interface ReserveResult {
 }
 
 /**
- * 停车场数据源抽象：本地演示数据（[ParkingRepository]）与后端接口（[RemoteParkingDataSource]）实现同一套行为，
- * UI 只依赖该接口，可在设置页运行时切换。
+ * 停车场数据源抽象：所有车场、楼层、车位几何与状态均来自后台配置包与状态包，
+ * 客户端不内置任何车场数据。
  */
 interface ParkingDataSource {
-
-    val kind: DataSourceType
 
     val state: StateFlow<ParkingState>
 

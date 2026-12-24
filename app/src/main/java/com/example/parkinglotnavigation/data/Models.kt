@@ -52,7 +52,7 @@ data class Spot(
     val centerY: Float get() = y + height / 2f
 }
 
-/** 一个楼层的室内地图 */
+/** 一个楼层的室内地图（几何全部来自后台配置包，客户端不再内置） */
 data class IndoorFloor(
     val id: String,
     val name: String,
@@ -67,7 +67,12 @@ data class IndoorFloor(
     val beacons: List<Beacon>,
     val entryNodeId: String,
     val exitNodeId: String,
-    val elevatorX: Float
+    val elevatorX: Float,
+    val sortOrder: Int = 0,
+    val planImageUrl: String? = null,
+    val planWidthPx: Int? = null,
+    val planHeightPx: Int? = null,
+    val metersPerPx: Float? = null
 )
 
 /** 已接入室内导航的停车场 */
@@ -84,10 +89,11 @@ data class ParkingLot(
     val entranceName: String,
     val geoFenceMeters: Int,
     val floors: List<IndoorFloor>,
-    val entryFloorId: String
+    val entryFloorId: String,
+    val navEnabled: Boolean = true
 ) {
     val totalSpots: Int get() = floors.sumOf { it.spots.size }
-    val entryFloor: IndoorFloor get() = floors.first { it.id == entryFloorId }
+    val entryFloor: IndoorFloor? get() = floors.firstOrNull { it.id == entryFloorId } ?: floors.firstOrNull()
 }
 
 enum class ReservationStatus { ACTIVE, CANCELLED, EXPIRED, ARRIVED }
@@ -117,14 +123,10 @@ data class UserSession(
 
 enum class DistanceUnit { METER, KILOMETER }
 
-/** 数据来源：本地演示数据 / 停车场后台管理系统（Spring Boot + MySQL） */
-enum class DataSourceType { LOCAL, REMOTE }
-
 data class AppSettings(
     val voiceGuidance: Boolean = true,
     val distanceUnit: DistanceUnit = DistanceUnit.METER,
-    val notifications: Boolean = true,
-    val dataSource: DataSourceType = DataSourceType.REMOTE
+    val notifications: Boolean = true
 )
 
 /** 仓库统一暴露的 UI 状态 */
@@ -134,7 +136,11 @@ data class ParkingState(
     val reservations: List<Reservation>,
     val favorites: Set<String>,
     val settings: AppSettings,
-    val user: UserSession?
+    val user: UserSession?,
+    /** 后台配置包版本，来自 /api/app/bootstrap */
+    val configRev: Long? = null,
+    /** 预约保留时长（分钟），由配置包下发 */
+    val reservationHoldMinutes: Int = 30
 ) {
     fun statusOf(spotId: String): SpotStatus = spotStatuses[spotId] ?: SpotStatus.FREE
 
@@ -155,6 +161,3 @@ data class ParkingState(
         return null
     }
 }
-
-/** 预约保留时长：30 分钟 */
-const val RESERVATION_HOLD_MILLIS: Long = 30 * 60 * 1000L

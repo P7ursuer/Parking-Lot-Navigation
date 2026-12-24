@@ -6,20 +6,23 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 
 /**
- * 本地数据库：车场/楼层/车位快照缓存 + 预约记录 + 收藏。
+ * 本地数据库：配置包几何（车场/楼层/车位/路网/设施/信标）+ 预约 + 收藏。
  *
- * 之前这些数据以 JSON 字符串塞在 SharedPreferences 里，无法按字段查询、无法做
- * 唯一约束，也不便于做离线统计；改为 Room 后每类数据都有独立的表和索引。
+ * 缓存可以随时按后台配置包整体重建，升级时使用破坏性迁移，不做历史数据兼容。
  */
 @Database(
     entities = [
         CachedLotEntity::class,
         CachedFloorEntity::class,
         CachedSpotEntity::class,
+        CachedNodeEntity::class,
+        CachedEdgeEntity::class,
+        CachedLandmarkEntity::class,
+        CachedBeaconEntity::class,
         ReservationEntity::class,
         FavoriteLotEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class ParkingDatabase : RoomDatabase() {
@@ -42,7 +45,10 @@ abstract class ParkingDatabase : RoomDatabase() {
                     context.applicationContext,
                     ParkingDatabase::class.java,
                     DB_NAME
-                ).build().also { instance = it }
+                )
+                    .fallbackToDestructiveMigration()
+                    .build()
+                    .also { instance = it }
             }
     }
 }
