@@ -190,13 +190,62 @@ class RemoteParkingDataSource(
 
     // ---------------------------------------------------------------- 账号
 
-    override suspend fun login(phone: String, code: String, method: LoginMethod): Result<UserSession> {
+    override suspend fun login(phone: String, code: String, method: LoginMethod): Result<UserSession> =
+        authenticate {
+            client.post(
+                "/api/app/auth/login",
+                JSONObject()
+                    .put("phone", phone)
+                    .put("code", code)
+                    .put("method", method.name)
+            )
+        }
+
+    override suspend fun loginWithPassword(username: String, password: String): Result<UserSession> =
+        authenticate {
+            client.post(
+                "/api/app/auth/login-password",
+                JSONObject().put("username", username).put("password", password)
+            )
+        }
+
+    override suspend fun register(
+        username: String,
+        password: String,
+        captchaKey: String,
+        captchaCode: String
+    ): Result<UserSession> = authenticate {
+        client.post(
+            "/api/app/auth/register",
+            JSONObject()
+                .put("username", username)
+                .put("password", password)
+                .put("captchaKey", captchaKey)
+                .put("captchaCode", captchaCode)
+                .put("agreed", true)
+        )
+    }
+
+    override suspend fun fetchCaptcha(): Result<CaptchaChallenge> {
         return try {
-            val body = JSONObject()
-                .put("phone", phone)
-                .put("code", code)
-                .put("method", method.name)
-            val json = withContext(Dispatchers.IO) { client.post("/api/app/auth/login", body) }
+            val json = withContext(Dispatchers.IO) { client.get("/api/app/auth/captcha") }
+            val key = json.optString("captchaKey")
+            val image = json.optString("image")
+            if (key.isBlank() || image.isBlank()) throw ApiError(500, "图形验证码响应异常", null)
+            Result.success(CaptchaChallenge(key, image))
+        } catch (e: Exception) {
+            Log.e(TAG, "图形验证码获取失败", e)
+            Result.failure(
+                if (e is ApiError) e
+                else ApiError(0, "无法连接后台管理系统（$baseUrl）：${e.javaClass.simpleName}", null)
+            )
+        }
+    }
+
+    /** 登录/注册共用流程：提交请求 → 保存令牌与用户 → 启动配置与状态同步 */
+    private suspend fun authenticate(request: suspend () -> JSONObject): Result<UserSession> {
+        return try {
+            val json = withContext(Dispatchers.IO) { request() }
             val newToken = json.optString("token")
             if (newToken.isBlank()) throw ApiError(500, "登录响应缺少 token", null)
             token = newToken
@@ -212,7 +261,7 @@ class RemoteParkingDataSource(
             startPolling()
             Result.success(user)
         } catch (e: Exception) {
-            Log.e(TAG, "登录失败", e)
+            Log.e(TAG, "账号认证失败", e)
             Result.failure(
                 if (e is ApiError) e
                 else ApiError(0, "无法连接后台管理系统（$baseUrl）：${e.javaClass.simpleName}", null)
@@ -247,7 +296,8 @@ class RemoteParkingDataSource(
         nickname = json.optString("nickname", "车主"),
         method = runCatching { LoginMethod.valueOf(json.optString("method")) }
             .getOrDefault(LoginMethod.PHONE),
-        loginAt = json.optLong("loginAt", System.currentTimeMillis())
+        loginAt = json.optLong("loginAt", System.currentTimeMillis()),
+        account = json.optString("username")
     )
 
     // ---------------------------------------------------------------- 预约

@@ -22,6 +22,17 @@ interface ParkingDataSource {
 
     suspend fun login(phone: String, code: String, method: LoginMethod): Result<UserSession>
 
+    suspend fun loginWithPassword(username: String, password: String): Result<UserSession>
+
+    suspend fun register(
+        username: String,
+        password: String,
+        captchaKey: String,
+        captchaCode: String
+    ): Result<UserSession>
+
+    suspend fun fetchCaptcha(): Result<CaptchaChallenge>
+
     suspend fun logout()
 
     suspend fun reserve(lotId: String, floorId: String, spotId: String): ReserveResult

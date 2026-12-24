@@ -112,13 +112,21 @@ data class Reservation(
     val status: ReservationStatus
 )
 
-enum class LoginMethod { PHONE, WECHAT }
+enum class LoginMethod { PHONE, WECHAT, ACCOUNT }
 
 data class UserSession(
     val phone: String,
     val nickname: String,
     val method: LoginMethod,
-    val loginAt: Long
+    val loginAt: Long,
+    /** 账号密码注册的登录账号（手机号用户为空） */
+    val account: String = ""
+)
+
+/** 注册页图形验证码：key 用于提交校验，image 为 data:image/png;base64 前缀的图片 */
+data class CaptchaChallenge(
+    val key: String,
+    val image: String
 )
 
 enum class DistanceUnit { METER, KILOMETER }

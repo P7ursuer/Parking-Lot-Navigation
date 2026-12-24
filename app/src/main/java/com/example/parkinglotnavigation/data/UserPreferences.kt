@@ -66,7 +66,8 @@ class UserPreferences(context: Context) {
             nickname = prefs.getString(KEY_USER_NAME, null) ?: "车主",
             method = runCatching { LoginMethod.valueOf(prefs.getString(KEY_USER_METHOD, null) ?: "") }
                 .getOrDefault(LoginMethod.PHONE),
-            loginAt = prefs.getLong(KEY_USER_LOGIN_AT, 0L)
+            loginAt = prefs.getLong(KEY_USER_LOGIN_AT, 0L),
+            account = prefs.getString(KEY_USER_ACCOUNT, null).orEmpty()
         )
     }
 
@@ -77,11 +78,13 @@ class UserPreferences(context: Context) {
                 remove(KEY_USER_NAME)
                 remove(KEY_USER_METHOD)
                 remove(KEY_USER_LOGIN_AT)
+                remove(KEY_USER_ACCOUNT)
             } else {
                 putString(KEY_USER_PHONE, user.phone)
                 putString(KEY_USER_NAME, user.nickname)
                 putString(KEY_USER_METHOD, user.method.name)
                 putLong(KEY_USER_LOGIN_AT, user.loginAt)
+                putString(KEY_USER_ACCOUNT, user.account)
             }
         }.apply()
     }
@@ -134,6 +137,7 @@ class UserPreferences(context: Context) {
         const val KEY_USER_NAME = "user_name"
         const val KEY_USER_METHOD = "user_method"
         const val KEY_USER_LOGIN_AT = "user_login_at"
+        const val KEY_USER_ACCOUNT = "user_account"
         const val KEYSTORE = "AndroidKeyStore"
         const val KEY_ALIAS = "parking_token_key"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
