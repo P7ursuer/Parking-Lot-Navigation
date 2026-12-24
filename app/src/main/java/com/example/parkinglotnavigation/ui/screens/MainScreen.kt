@@ -76,7 +76,7 @@ fun MainScreen(
             when (activeTab) {
                 MainTab.HOME -> AppTopBar(
                     title = "附近停车场",
-                    subtitle = "已接入 ${state.lots.size} 个室内导航停车场 · 每 5 秒刷新"
+                    subtitle = "共 ${state.lots.size} 个停车场 · 室内导航 ${state.lots.count { it.navEnabled && it.floors.isNotEmpty() }} 个 · 每 5 秒刷新"
                 )
 
                 MainTab.FAVORITES -> AppTopBar(
@@ -214,7 +214,11 @@ private fun HomeContent(
             item {
                 EmptyPlaceholder(
                     title = "没有找到相关停车场",
-                    description = "试试其他关键词，当前阶段仅接入 2 个停车场"
+                    description = if (state.lots.isEmpty()) {
+                        "管理端尚未配置车场，或与后台服务的连接尚未建立"
+                    } else {
+                        "试试其他关键词"
+                    }
                 )
             }
         } else {
@@ -231,7 +235,7 @@ private fun HomeContent(
         }
         item {
             Text(
-                text = "车位状态由停车场硬件实时同步，演示环境使用模拟数据；室内地图为实地测绘数据。",
+                text = "车位状态由停车场硬件实时同步，室内地图与路网由管理端统一配置下发。",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp)
@@ -326,12 +330,16 @@ private fun ParkingLotCard(
             }
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                InfoChip(
-                    text = "室内导航",
-                    container = Teal100,
-                    contentColor = Teal700
-                )
-                InfoChip(text = lot.tags.getOrNull(1) ?: "支持预约")
+                if (lot.navEnabled && lot.floors.isNotEmpty()) {
+                    InfoChip(
+                        text = "室内导航",
+                        container = Teal100,
+                        contentColor = Teal700
+                    )
+                } else {
+                    InfoChip(text = "导航配置中")
+                }
+                InfoChip(text = lot.tags.firstOrNull() ?: "支持预约")
             }
             Spacer(Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -343,7 +351,11 @@ private fun ParkingLotCard(
                 )
                 Spacer(Modifier.width(4.dp))
                 Text(
-                    text = formatDistance(lot.distanceMeters, distanceUnit),
+                    text = if (lot.distanceMeters > 0) {
+                        formatDistance(lot.distanceMeters, distanceUnit)
+                    } else {
+                        "距离未知"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

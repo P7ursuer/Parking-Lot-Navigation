@@ -75,7 +75,30 @@ fun SpotMapScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    val floor = lot.floors.firstOrNull { it.id == floorId } ?: lot.floors.first()
+    val floor = lot.floors.firstOrNull { it.id == floorId } ?: lot.floors.firstOrNull()
+    if (floor == null) {
+        Scaffold(topBar = { AppTopBar(title = lot.name, onBack = onBack) }) { padding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .padding(24.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text("该车场尚未配置车位地图", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "请在管理端完成楼层、车位与室内地图发布后再试。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(16.dp))
+                Button(onClick = onBack) { Text("返回") }
+            }
+        }
+        return
+    }
     val selectedSpot = floor.spots.firstOrNull { it.id == selectedSpotId }
     val activeReservation = state.activeReservation(lot.id, now)
 
@@ -196,7 +219,7 @@ fun SpotMapScreen(
                 Text(
                     "车位 ${floor.name} ${spot.code}\n" +
                         "${spot.positionDesc}\n\n" +
-                        "预约成功后为您保留 30 分钟，超时未入场将自动释放。"
+                        "预约成功后为您保留 ${state.reservationHoldMinutes} 分钟，超时未入场将自动释放。"
                 )
             },
             confirmButton = {
@@ -223,7 +246,7 @@ fun SpotMapScreen(
             text = {
                 Text(
                     "已为您锁定 ${reservation.floorName} 车位 ${reservation.spotCode}。\n" +
-                        "请于 30 分钟内入场，超时后车位自动释放。"
+                        "请于 ${state.reservationHoldMinutes} 分钟内入场，超时后车位自动释放。"
                 )
             },
             confirmButton = {
@@ -297,10 +320,11 @@ private fun SpotDetailPanel(
                 }
             }
             Spacer(Modifier.height(10.dp))
+            val sizeText = "尺寸 %.1f × %.1f m".format(spot.width, spot.height)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                InfoChip(text = if (spot.nearElevator) "靠近电梯厅" else "步行至电梯约 3 分钟")
+                InfoChip(text = if (spot.nearElevator) "靠近电梯厅" else "非电梯口车位")
                 InfoChip(text = if (spot.charging) "支持充电" else "标准车位")
-                InfoChip(text = "标准尺寸 2.4 × 5.3 m")
+                InfoChip(text = sizeText)
             }
             Spacer(Modifier.height(14.dp))
 

@@ -82,7 +82,11 @@ fun ParkingDetailScreen(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = formatDistance(lot.distanceMeters, state.settings.distanceUnit),
+                            text = if (lot.distanceMeters > 0) {
+                                formatDistance(lot.distanceMeters, state.settings.distanceUnit)
+                            } else {
+                                "距离未知"
+                            },
                             color = androidx.compose.ui.graphics.Color.White,
                             style = MaterialTheme.typography.bodyMedium
                         )
@@ -160,7 +164,11 @@ fun ParkingDetailScreen(
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 DetailRow("楼层", lot.floors.joinToString(" / ") { it.name })
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                DetailRow("室内定位", "蓝牙信标 · 精度约 2 米")
+                val beaconCount = lot.floors.sumOf { it.beacons.size }
+                DetailRow(
+                    "室内定位",
+                    if (beaconCount > 0) "蓝牙信标 $beaconCount 个 · 坐标由管理端登记" else "该车场暂未登记信标"
+                )
             }
 
             SectionCard {

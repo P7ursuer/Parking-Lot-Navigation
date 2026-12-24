@@ -43,6 +43,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.parkinglotnavigation.BuildConfig
+import com.example.parkinglotnavigation.data.LoginMethod
 import com.example.parkinglotnavigation.data.ParkingState
 import com.example.parkinglotnavigation.data.Reservation
 import com.example.parkinglotnavigation.data.ReservationStatus
@@ -126,7 +128,7 @@ fun ProfileContent(
                         color = Color.White.copy(alpha = 0.18f)
                     ) {
                         Text(
-                            text = if (user?.method?.name == "WECHAT") "微信登录" else "手机登录",
+                            text = if (user?.method == LoginMethod.WECHAT) "微信账号" else "手机号登录",
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                             color = Color.White,
                             style = MaterialTheme.typography.labelSmall
@@ -240,7 +242,7 @@ fun ProfileContent(
         }
 
         Text(
-            text = "泊车通 v1.0.0 · 室内级导航停车 MVP",
+            text = "泊车通 v${BuildConfig.VERSION_NAME} · 室内导航停车",
             modifier = Modifier.fillMaxWidth(),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant

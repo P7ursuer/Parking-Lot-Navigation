@@ -10,23 +10,15 @@ import androidx.lifecycle.viewModelScope
 import com.example.parkinglotnavigation.BuildConfig
 import com.example.parkinglotnavigation.data.ApiClient
 import com.example.parkinglotnavigation.data.AppSettings
-import com.example.parkinglotnavigation.data.DataSourceType
 import com.example.parkinglotnavigation.data.DistanceUnit
 import com.example.parkinglotnavigation.data.LoginMethod
-import com.example.parkinglotnavigation.data.ParkingDataSource
-import com.example.parkinglotnavigation.data.ParkingRepository
 import com.example.parkinglotnavigation.data.ParkingState
 import com.example.parkinglotnavigation.data.RemoteParkingDataSource
 import com.example.parkinglotnavigation.data.ReserveResult
 import com.example.parkinglotnavigation.data.SyncStatus
 import com.example.parkinglotnavigation.data.UserPreferences
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -48,21 +40,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private val preferences = UserPreferences(application)
 
-    /** 当前数据源（本地演示 / 后端接口），可在设置页切换 */
-    private val sourceFlow = MutableStateFlow(createSource(preferences.settings().dataSource))
+    /** 唯一数据源：所有车场与室内几何均由后台配置包下发 */
+    private val source = RemoteParkingDataSource(application, preferences, BuildConfig.API_BASE_URL)
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val state: StateFlow<ParkingState> = sourceFlow
-        .flatMapLatest { it.state }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, sourceFlow.value.state.value)
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val syncStatus: StateFlow<SyncStatus> = sourceFlow
-        .flatMapLatest { it.syncStatus }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, sourceFlow.value.syncStatus.value)
-
-    var dataSourceType by mutableStateOf(sourceFlow.value.kind)
-        private set
+    val state: StateFlow<ParkingState> = source.state
+    val syncStatus: StateFlow<SyncStatus> = source.syncStatus
 
     var loginBusy by mutableStateOf(false)
         private set
@@ -70,10 +52,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     var loginError by mutableStateOf<String?>(null)
         private set
 
+    /** 短信接口返回的开发环境提示码（生产环境为空） */
+    var smsHint by mutableStateOf<String?>(null)
+        private set
+
+    var smsSending by mutableStateOf(false)
+        private set
+
     /** 后端地址（来自 BuildConfig.API_BASE_URL，可在 gradle 用 -PAPI_BASE_URL 覆盖） */
     val serverUrl: String get() = BuildConfig.API_BASE_URL
-
-    private val source: ParkingDataSource get() = sourceFlow.value
 
     private val stack = mutableStateListOf<AppScreen>()
 
@@ -129,32 +116,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // ---------------------------------------------------------------- 数据源
-
-    fun switchDataSource(type: DataSourceType) {
-        if (type == source.kind) return
-        preferences.saveSettings(preferences.settings().copy(dataSource = type))
-        source.close()
-        val next = createSource(type)
-        sourceFlow.value = next
-        dataSourceType = type
-        loginError = null
-        loginBusy = false
-        activeTab = MainTab.HOME
-        stack.clear()
-        stack += AppScreen.Login
-    }
-
-    private fun createSource(type: DataSourceType): ParkingDataSource = when (type) {
-        DataSourceType.LOCAL -> ParkingRepository(getApplication())
-        DataSourceType.REMOTE -> RemoteParkingDataSource(getApplication(), preferences, BuildConfig.API_BASE_URL)
-    }
-
     // ---------------------------------------------------------------- 账号
 
     fun loginWithPhone(phone: String, code: String) = login(phone, code, LoginMethod.PHONE)
-
-    fun loginWithWechat() = login("13800001234", DEMO_SMS_CODE, LoginMethod.WECHAT)
 
     private fun login(phone: String, code: String, method: LoginMethod) {
         if (loginBusy) return
@@ -168,15 +132,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** 请求短信验证码：仅后台模式需要调用接口（本地演示模式验证码固定） */
+    /** 请求短信验证码；接口在开发环境会返回提示码，生产环境不返回 */
     fun requestSmsCode(phone: String) {
-        if (source.kind != DataSourceType.REMOTE) return
+        if (smsSending) return
         viewModelScope.launch {
+            smsSending = true
+            loginError = null
             runCatching {
                 withContext(Dispatchers.IO) {
                     ApiClient(serverUrl).post("/api/app/auth/sms-code", JSONObject().put("phone", phone))
                 }
+            }.onSuccess { json ->
+                smsHint = json.optString("code").takeIf { it.isNotBlank() }
+            }.onFailure { e ->
+                loginError = e.message ?: "验证码发送失败"
             }
+            smsSending = false
         }
     }
 
@@ -190,6 +161,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             source.logout()
             loginError = null
+            smsHint = null
             stack.clear()
             stack += AppScreen.Login
         }
@@ -228,9 +200,5 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         source.close()
         super.onCleared()
-    }
-
-    private companion object {
-        const val DEMO_SMS_CODE = "123456"
     }
 }

@@ -25,8 +25,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.parkinglotnavigation.BuildConfig
 import com.example.parkinglotnavigation.data.AppSettings
-import com.example.parkinglotnavigation.data.DataSourceType
 import com.example.parkinglotnavigation.data.DistanceUnit
 import com.example.parkinglotnavigation.data.SyncStatus
 import com.example.parkinglotnavigation.ui.components.AppTopBar
@@ -39,14 +39,14 @@ import com.example.parkinglotnavigation.ui.theme.Teal700
 fun SettingsScreen(
     settings: AppSettings,
     lotCount: Int,
-    dataSource: DataSourceType,
     syncStatus: SyncStatus,
     serverUrl: String,
+    configRev: Long?,
+    holdMinutes: Int,
     onBack: () -> Unit,
     onVoiceGuidanceChange: (Boolean) -> Unit,
     onDistanceUnitChange: (DistanceUnit) -> Unit,
-    onNotificationsChange: (Boolean) -> Unit,
-    onDataSourceChange: (DataSourceType) -> Unit
+    onNotificationsChange: (Boolean) -> Unit
 ) {
     Scaffold(
         topBar = { AppTopBar(title = "设置", onBack = onBack) }
@@ -90,29 +90,18 @@ fun SettingsScreen(
             }
 
             SectionCard {
-                Text("数据源", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text("数据同步", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "车位状态与预约由停车场后台管理系统统一管理；室内地图（车道、路网、车位坐标）仍使用本地数据。切换后需重新登录。",
+                    text = "车场、楼层、车位几何、路网与信标由管理端统一配置并下发；车位状态每 5 秒同步一次，断网时展示本地缓存。",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(8.dp))
-                Column(Modifier.selectableGroup()) {
-                    OptionRow(
-                        label = "本地演示数据（内置模拟，离线可用）",
-                        selected = dataSource == DataSourceType.LOCAL,
-                        onClick = { onDataSourceChange(DataSourceType.LOCAL) }
-                    )
-                    OptionRow(
-                        label = "后台管理系统（Spring Boot + MySQL）",
-                        selected = dataSource == DataSourceType.REMOTE,
-                        onClick = { onDataSourceChange(DataSourceType.REMOTE) }
-                    )
-                }
-                Spacer(Modifier.height(6.dp))
                 InfoLine("服务地址", serverUrl)
                 InfoLine("连接状态", syncStatusLabel(syncStatus))
+                InfoLine("配置版本", configRev?.let { "rev $it" } ?: "尚未同步")
+                InfoLine("配置来源", "管理端 › 导航配置 › 室内地图")
             }
 
             SectionCard {
@@ -129,20 +118,20 @@ fun SettingsScreen(
             SectionCard {
                 Text("关于", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(10.dp))
-                InfoLine("应用版本", "v1.0.0（MVP）")
+                InfoLine("应用版本", "v${BuildConfig.VERSION_NAME}")
                 InfoLine("已接入停车场", "$lotCount 个")
                 InfoLine("室外导航", "调起高德地图，终点为停车场入口坐标")
-                InfoLine("室内导航", "自研室内路网 + 有向图最优路径规划")
-                InfoLine("室内定位", "演示环境模拟蓝牙信标定位，精度约 2 米")
+                InfoLine("室内导航", "管理端配置的有向路网 + 最优路径规划")
+                InfoLine("室内定位", "iBeacon 指纹定位，需在管理端登记信标坐标")
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     InfoChip(text = "支持 Android 8.0+", container = Teal100, contentColor = Teal700)
-                    InfoChip(text = "位置信息加密传输")
+                    InfoChip(text = "登录令牌本机加密")
                 }
             }
 
             Text(
-                text = "车位状态每 5 秒刷新一次；预约保留 30 分钟，超时未入场自动释放。后台模式下预约与车位状态由服务端统一管理，断网时展示本地缓存。",
+                text = "车位状态每 5 秒刷新一次；预约保留 $holdMinutes 分钟，超时未入场自动释放。车位状态与预约均由服务端统一管理，断网时展示最近一次缓存。",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp)
@@ -214,7 +203,6 @@ private fun InfoLine(label: String, value: String) {
 }
 
 private fun syncStatusLabel(status: SyncStatus): String = when (status) {
-    SyncStatus.LOCAL -> "本地数据（无需网络）"
     SyncStatus.SYNCING -> "同步中…"
     SyncStatus.ONLINE -> "已连接后端"
     SyncStatus.OFFLINE -> "未连接，请检查后端服务"

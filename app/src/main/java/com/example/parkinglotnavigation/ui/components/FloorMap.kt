@@ -384,7 +384,7 @@ private fun DrawScope.drawLandmark(landmark: Landmark, labelPaint: Paint) {
     }
 }
 
-/** 室外导航演示地图 */
+/** 室外导航地图 */
 @Composable
 fun OutdoorRouteMap(progress: Float, modifier: Modifier = Modifier) {
     val subtle = Color(0xFFDCE7E0)

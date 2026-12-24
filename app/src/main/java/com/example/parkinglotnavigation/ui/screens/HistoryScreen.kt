@@ -58,7 +58,7 @@ fun HistoryScreen(
             Column(Modifier.padding(padding)) {
                 EmptyPlaceholder(
                     title = "暂无预约记录",
-                    description = "在停车场车位图中选择空闲车位即可预约，车位将为您保留 30 分钟"
+                    description = "在停车场车位图中选择空闲车位即可预约，车位将为您保留 ${state.reservationHoldMinutes} 分钟"
                 )
             }
         } else {

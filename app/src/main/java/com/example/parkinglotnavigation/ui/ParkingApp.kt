@@ -1,5 +1,7 @@
 package com.example.parkinglotnavigation.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -18,7 +20,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.example.parkinglotnavigation.ui.screens.HistoryScreen
 import com.example.parkinglotnavigation.ui.screens.IndoorNavigationScreen
 import com.example.parkinglotnavigation.ui.screens.LoginScreen
@@ -27,6 +31,8 @@ import com.example.parkinglotnavigation.ui.screens.OutdoorNavigationScreen
 import com.example.parkinglotnavigation.ui.screens.ParkingDetailScreen
 import com.example.parkinglotnavigation.ui.screens.SettingsScreen
 import com.example.parkinglotnavigation.ui.screens.SpotMapScreen
+import com.example.parkinglotnavigation.util.distanceMeters
+import com.example.parkinglotnavigation.util.rememberLocationService
 import kotlinx.coroutines.delay
 
 @Composable
@@ -34,6 +40,36 @@ fun ParkingApp(viewModel: AppViewModel) {
     val state by viewModel.state.collectAsState()
     val syncStatus by viewModel.syncStatus.collectAsState()
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
+
+    val context = LocalContext.current
+    val locationService = rememberLocationService()
+    val fix by locationService.fix.collectAsState()
+    val locationGranted = ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.ACCESS_FINE_LOCATION
+    ) == PackageManager.PERMISSION_GRANTED
+    LaunchedEffect(locationGranted) {
+        if (locationGranted) locationService.start()
+    }
+
+    // 列表与详情展示的实时距离：由本机定位与车场坐标计算，不使用后台下发值
+    val displayState = if (fix?.hasFix == true) {
+        val current = fix!!
+        state.copy(
+            lots = state.lots.map { lot ->
+                lot.copy(
+                    distanceMeters = distanceMeters(
+                        current.latitude,
+                        current.longitude,
+                        lot.latitude,
+                        lot.longitude
+                    ).toInt()
+                )
+            }
+        )
+    } else {
+        state
+    }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -50,17 +86,16 @@ fun ParkingApp(viewModel: AppViewModel) {
     ) {
         when (val screen = viewModel.currentScreen) {
             AppScreen.Login -> LoginScreen(
-                dataSource = viewModel.dataSourceType,
                 onPhoneLogin = viewModel::loginWithPhone,
-                onWechatLogin = viewModel::loginWithWechat,
                 onRequestCode = { viewModel.requestSmsCode(it) },
-                onSwitchDataSource = viewModel::switchDataSource,
                 loginBusy = viewModel.loginBusy,
-                loginError = viewModel.loginError
+                loginError = viewModel.loginError,
+                smsHint = viewModel.smsHint,
+                smsSending = viewModel.smsSending
             )
 
             AppScreen.Main -> MainScreen(
-                state = state,
+                state = displayState,
                 now = now,
                 activeTab = viewModel.activeTab,
                 onTabChange = viewModel::switchTab,
@@ -83,7 +118,7 @@ fun ParkingApp(viewModel: AppViewModel) {
                 } else {
                     ParkingDetailScreen(
                         lot = lot,
-                        state = state,
+                        state = displayState,
                         now = now,
                         onBack = viewModel::back,
                         onToggleFavorite = { viewModel.toggleFavorite(lot.id) },
@@ -169,14 +204,14 @@ fun ParkingApp(viewModel: AppViewModel) {
             AppScreen.Settings -> SettingsScreen(
                 settings = state.settings,
                 lotCount = state.lots.size,
-                dataSource = viewModel.dataSourceType,
                 syncStatus = syncStatus,
                 serverUrl = viewModel.serverUrl,
+                configRev = state.configRev,
+                holdMinutes = state.reservationHoldMinutes,
                 onBack = viewModel::back,
                 onVoiceGuidanceChange = viewModel::setVoiceGuidance,
                 onDistanceUnitChange = viewModel::setDistanceUnit,
-                onNotificationsChange = viewModel::setNotifications,
-                onDataSourceChange = viewModel::switchDataSource
+                onNotificationsChange = viewModel::setNotifications
             )
         }
     }

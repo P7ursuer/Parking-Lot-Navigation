@@ -4,16 +4,13 @@ package com.example.parkinglotnavigation.ui.screens
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -22,10 +19,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -39,7 +34,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -51,28 +45,24 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.parkinglotnavigation.data.DataSourceType
 import com.example.parkinglotnavigation.ui.components.AppIcons
 import com.example.parkinglotnavigation.ui.theme.Teal700
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 @Composable
 fun LoginScreen(
-    dataSource: DataSourceType,
     onPhoneLogin: (phone: String, code: String) -> Unit,
-    onWechatLogin: () -> Unit,
     onRequestCode: (phone: String) -> Unit,
-    onSwitchDataSource: (DataSourceType) -> Unit,
     loginBusy: Boolean,
-    loginError: String?
+    loginError: String?,
+    smsHint: String?,
+    smsSending: Boolean
 ) {
     var phone by rememberSaveable { mutableStateOf("") }
     var code by rememberSaveable { mutableStateOf("") }
     var countdown by rememberSaveable { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
 
     LaunchedEffect(countdown) {
         if (countdown > 0) {
@@ -81,11 +71,16 @@ fun LoginScreen(
         }
     }
 
+    LaunchedEffect(smsHint) {
+        if (smsHint != null) {
+            snackbarHostState.showSnackbar("验证码已发送")
+        }
+    }
+
     fun validate(): Boolean {
         error = when {
             !phone.matches(Regex("^1\\d{10}$")) -> "请输入正确的 11 位手机号"
             code.length != 6 -> "请输入 6 位验证码"
-            code != DEMO_CODE -> "验证码不正确，演示验证码为 123456"
             else -> null
         }
         return error == null
@@ -173,19 +168,24 @@ fun LoginScreen(
                         shape = RoundedCornerShape(14.dp),
                         trailingIcon = {
                             TextButton(
-                                enabled = countdown == 0 && phone.length == 11,
+                                enabled = countdown == 0 && phone.length == 11 && !smsSending,
                                 onClick = {
                                     countdown = 60
                                     onRequestCode(phone)
-                                    scope.launch {
-                                        snackbarHostState.showSnackbar("验证码已发送（演示验证码：$DEMO_CODE）")
-                                    }
                                 }
                             ) {
-                                Text(if (countdown > 0) "${countdown}s" else "获取验证码")
+                                Text(if (countdown > 0) "${countdown}s" else if (smsSending) "发送中" else "获取验证码")
                             }
                         }
                     )
+                    if (smsHint != null) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "开发环境验证码：$smsHint",
+                            color = Teal700,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                     if (message != null) {
                         Spacer(Modifier.height(8.dp))
                         Text(
@@ -212,68 +212,9 @@ fun LoginScreen(
                                 strokeWidth = 2.dp,
                                 color = MaterialTheme.colorScheme.onPrimary
                             )
-                            Spacer(Modifier.width(10.dp))
+                            Spacer(Modifier.size(10.dp))
                         }
                         Text("登录 / 注册")
-                    }
-
-                    Spacer(Modifier.height(16.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        HorizontalDivider(Modifier.weight(1f))
-                        Text(
-                            text = "其他方式",
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        HorizontalDivider(Modifier.weight(1f))
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    OutlinedButton(
-                        onClick = onWechatLogin,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.Phone,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text("微信一键登录")
-                    }
-
-                    Spacer(Modifier.height(12.dp))
-                    HorizontalDivider()
-                    Spacer(Modifier.height(12.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = "当前数据源",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = if (dataSource == DataSourceType.REMOTE) {
-                                    "后台管理系统 · Spring Boot + MySQL"
-                                } else {
-                                    "本地演示数据 · 离线可用"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                        TextButton(
-                            onClick = {
-                                onSwitchDataSource(
-                                    if (dataSource == DataSourceType.REMOTE) DataSourceType.LOCAL else DataSourceType.REMOTE
-                                )
-                            }
-                        ) {
-                            Text(if (dataSource == DataSourceType.REMOTE) "改用本地数据" else "连接后台")
-                        }
                     }
                 }
             }
@@ -285,12 +226,9 @@ fun LoginScreen(
                 color = Teal700.copy(alpha = 0.06f)
             ) {
                 Text(
-                    text = if (dataSource == DataSourceType.REMOTE) {
-                        "演示说明：验证码固定为 $DEMO_CODE；后台数据源需先启动「停车场后台管理系统」" +
-                            "（默认 http://127.0.0.1:8080，可执行 adb reverse tcp:8080 tcp:8080 映射端口）。"
-                    } else {
-                        "演示说明：验证码固定为 $DEMO_CODE；当前使用内置演示数据，无需启动后台服务。"
-                    },
+                    text = "车场与室内导航数据由后台管理系统统一下发，请确认服务已启动" +
+                        "（默认 http://127.0.0.1:8080，可执行 adb reverse tcp:8080 tcp:8080 映射端口）。" +
+                        "首次进入时客户端会自动同步配置包。",
                     modifier = Modifier.padding(14.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -309,5 +247,3 @@ fun LoginScreen(
         }
     }
 }
-
-private const val DEMO_CODE = "123456"
