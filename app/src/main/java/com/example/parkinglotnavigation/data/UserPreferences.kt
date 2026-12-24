@@ -1,10 +1,19 @@
 package com.example.parkinglotnavigation.data
 
 import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 /**
- * 客户端本地偏好（与数据源无关）：导航设置、数据源选择、后台登录态。
- * 收藏与预约记录已迁移到 Room（[com.example.parkinglotnavigation.data.local.ParkingDatabase]）。
+ * 客户端本地偏好：导航设置、后台登录态、配置版本。
+ *
+ * 访问令牌使用 Android Keystore 的 AES/GCM 加密后落盘，不再以明文存储在 SharedPreferences。
  */
 class UserPreferences(context: Context) {
 
@@ -15,10 +24,7 @@ class UserPreferences(context: Context) {
         distanceUnit = runCatching {
             DistanceUnit.valueOf(prefs.getString(KEY_UNIT, null) ?: DistanceUnit.METER.name)
         }.getOrDefault(DistanceUnit.METER),
-        notifications = prefs.getBoolean(KEY_NOTIFY, true),
-        dataSource = runCatching {
-            DataSourceType.valueOf(prefs.getString(KEY_SOURCE, null) ?: DataSourceType.REMOTE.name)
-        }.getOrDefault(DataSourceType.REMOTE)
+        notifications = prefs.getBoolean(KEY_NOTIFY, true)
     )
 
     fun saveSettings(settings: AppSettings) {
@@ -26,16 +32,31 @@ class UserPreferences(context: Context) {
             .putBoolean(KEY_VOICE, settings.voiceGuidance)
             .putString(KEY_UNIT, settings.distanceUnit.name)
             .putBoolean(KEY_NOTIFY, settings.notifications)
-            .putString(KEY_SOURCE, settings.dataSource.name)
             .apply()
     }
 
-    fun token(): String? = prefs.getString(KEY_TOKEN, null)
+    fun token(): String? {
+        val stored = prefs.getString(KEY_TOKEN, null) ?: return null
+        if (!stored.startsWith(PREFIX_ENCRYPTED)) return stored
+        return runCatching { decrypt(stored.removePrefix(PREFIX_ENCRYPTED)) }.getOrNull()
+    }
 
     fun saveToken(token: String?) {
         prefs.edit().apply {
-            if (token.isNullOrBlank()) remove(KEY_TOKEN) else putString(KEY_TOKEN, token)
+            if (token.isNullOrBlank()) {
+                remove(KEY_TOKEN)
+            } else {
+                val encrypted = runCatching { PREFIX_ENCRYPTED + encrypt(token) }.getOrNull()
+                putString(KEY_TOKEN, encrypted ?: token)
+            }
         }.apply()
+    }
+
+    /** 已同步的配置包版本，用于 /api/app/bootstrap 的 rev 参数 */
+    fun configRev(): Long? = prefs.getLong(KEY_CONFIG_REV, -1L).takeIf { it >= 0 }
+
+    fun saveConfigRev(rev: Long) {
+        prefs.edit().putLong(KEY_CONFIG_REV, rev).apply()
     }
 
     fun user(): UserSession? {
@@ -65,16 +86,57 @@ class UserPreferences(context: Context) {
         }.apply()
     }
 
+    // ---------------------------------------------------------------- 令牌加解密
+
+    private fun encrypt(plain: String): String {
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
+        val iv = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
+        val data = Base64.encodeToString(cipher.doFinal(plain.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+        return "$iv:$data"
+    }
+
+    private fun decrypt(payload: String): String {
+        val parts = payload.split(":")
+        require(parts.size == 2) { "令牌格式不正确" }
+        val iv = Base64.decode(parts[0], Base64.NO_WRAP)
+        val data = Base64.decode(parts[1], Base64.NO_WRAP)
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, iv))
+        return String(cipher.doFinal(data), Charsets.UTF_8)
+    }
+
+    private fun secretKey(): SecretKey {
+        val keyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
+        (keyStore.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
+        generator.init(
+            KeyGenParameterSpec.Builder(
+                KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+        )
+        return generator.generateKey()
+    }
+
     private companion object {
         const val PREFS = "parking_user_prefs"
         const val KEY_VOICE = "voice_guidance"
         const val KEY_UNIT = "distance_unit"
         const val KEY_NOTIFY = "notifications"
-        const val KEY_SOURCE = "data_source"
-        const val KEY_TOKEN = "api_token"
+        const val KEY_TOKEN = "api_token_secure"
+        const val KEY_CONFIG_REV = "config_rev"
         const val KEY_USER_PHONE = "user_phone"
         const val KEY_USER_NAME = "user_name"
         const val KEY_USER_METHOD = "user_method"
         const val KEY_USER_LOGIN_AT = "user_login_at"
+        const val KEYSTORE = "AndroidKeyStore"
+        const val KEY_ALIAS = "parking_token_key"
+        const val TRANSFORMATION = "AES/GCM/NoPadding"
+        const val PREFIX_ENCRYPTED = "enc:"
     }
 }
