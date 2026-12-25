@@ -21,8 +21,10 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -38,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.parkinglotnavigation.data.FeeQuote
 import com.example.parkinglotnavigation.data.ParkingOrder
 import com.example.parkinglotnavigation.ui.components.AppIcons
 import com.example.parkinglotnavigation.ui.components.AppTopBar
@@ -47,11 +50,13 @@ import com.example.parkinglotnavigation.ui.components.SectionCard
 import com.example.parkinglotnavigation.ui.theme.Teal100
 import com.example.parkinglotnavigation.ui.theme.Teal700
 import com.example.parkinglotnavigation.util.formatDateTime
+import com.example.parkinglotnavigation.util.formatMoney
 import java.util.Locale
 
 /**
- * 停车缴费：输入车牌查询订单，已出场未支付的订单可在线支付。
- * 支付通道当前为服务端沙箱收款，接入真实网关后由渠道回调确认。
+ * 停车缴费：输入车牌查询订单。
+ * - 场内订单可查看当前费用并预缴，缴费后限时离场；
+ * - 已出场订单可在线支付、申请电子发票或发起退款。
  */
 @Composable
 fun PaymentScreen(
@@ -61,19 +66,40 @@ fun PaymentScreen(
     error: String?,
     payingOrderNo: String?,
     notice: String?,
+    quote: FeeQuote?,
+    quoteLoading: Boolean,
+    quoteError: String?,
+    prepayingOrderNo: String?,
+    prepayNotice: String?,
+    invoiceNotice: String?,
+    refundNotice: String?,
     onBack: () -> Unit,
     onSearch: (String) -> Unit,
     onPay: (String) -> Unit,
-    onClearNotice: () -> Unit
+    onClearNotice: () -> Unit,
+    onQuote: (String) -> Unit,
+    onClearQuote: () -> Unit,
+    onPrepay: (String) -> Unit,
+    onApplyInvoice: (String, String, String, String, String) -> Unit,
+    onClearInvoiceNotice: () -> Unit,
+    onApplyRefund: (String, String) -> Unit,
+    onClearRefundNotice: () -> Unit,
+    onOpenInvoices: () -> Unit,
+    onOpenRefunds: () -> Unit
 ) {
     var plate by rememberSaveable { mutableStateOf(initialPlate) }
     var payTarget by remember { mutableStateOf<ParkingOrder?>(null) }
+    var quoteTarget by remember { mutableStateOf<ParkingOrder?>(null) }
+    var invoiceTarget by remember { mutableStateOf<ParkingOrder?>(null) }
+    var refundTarget by remember { mutableStateOf<ParkingOrder?>(null) }
+
+    val tip = prepayNotice ?: notice
 
     Scaffold(
         topBar = {
             AppTopBar(
                 title = "停车缴费",
-                subtitle = "输入车牌查询临停订单，出场后在线支付",
+                subtitle = "查询临停订单，出场前可预缴",
                 onBack = onBack
             )
         }
@@ -93,6 +119,9 @@ fun PaymentScreen(
                 Button(
                     onClick = {
                         onClearNotice()
+                        onClearQuote()
+                        onClearInvoiceNotice()
+                        onClearRefundNotice()
                         onSearch(plate)
                     },
                     modifier = Modifier.fillMaxWidth().height(46.dp),
@@ -109,13 +138,18 @@ fun PaymentScreen(
                     }
                     Text(if (loading) "查询中…" else "查询订单")
                 }
-                if (notice != null) {
+                if (tip != null) {
                     Spacer(Modifier.height(10.dp))
-                    Text(notice, style = MaterialTheme.typography.bodySmall, color = Teal700)
+                    Text(tip, style = MaterialTheme.typography.bodySmall, color = Teal700)
                 }
                 if (error != null) {
                     Spacer(Modifier.height(10.dp))
                     Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = onOpenInvoices) { Text("我的发票") }
+                    TextButton(onClick = onOpenRefunds) { Text("我的退款") }
                 }
             }
 
@@ -136,12 +170,25 @@ fun PaymentScreen(
                         OrderCard(
                             order = order,
                             paying = payingOrderNo == order.orderNo,
-                            onPay = { payTarget = order }
+                            onPay = { payTarget = order },
+                            onQuote = {
+                                onClearQuote()
+                                quoteTarget = order
+                                onQuote(order.orderNo)
+                            },
+                            onInvoice = {
+                                onClearInvoiceNotice()
+                                invoiceTarget = order
+                            },
+                            onRefund = {
+                                onClearRefundNotice()
+                                refundTarget = order
+                            }
                         )
                     }
                     item {
                         Text(
-                            text = "在线支付当前使用沙箱收款通道，接入支付网关后由渠道回调确认。",
+                            text = "在线支付当前使用沙箱收款通道，接入支付网关后由渠道回调确认。预缴后请在 15 分钟内离场。",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 4.dp)
@@ -157,7 +204,7 @@ fun PaymentScreen(
             onDismissRequest = { payTarget = null },
             title = { Text("确认支付") },
             text = {
-                Text("${order.lotName} · ${order.plateNo}\n应付金额 ￥${money(order.payAmount)}")
+                Text("${order.lotName} · ${order.plateNo}\n应付金额 ￥${formatMoney(order.payAmount)}")
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -171,10 +218,95 @@ fun PaymentScreen(
             }
         )
     }
+
+    quoteTarget?.let { order ->
+        AlertDialog(
+            onDismissRequest = {
+                quoteTarget = null
+                onClearQuote()
+            },
+            title = { Text("当前停车费用") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    when {
+                        quoteLoading -> Text("正在计算当前费用…")
+                        quoteError != null -> Text(quoteError, color = MaterialTheme.colorScheme.error)
+                        quote != null -> {
+                            Text("车牌：${quote.plateNo}")
+                            Text("已停：${quote.parkingMinutes} 分钟")
+                            Text(
+                                text = if (quote.monthlyCard) "月卡有效，出场自动放行"
+                                else "当前费用：￥${formatMoney(quote.feeAmount)}",
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            if (quote.prepaid) {
+                                Text("已预缴：￥${formatMoney(quote.paidAmount)}")
+                            }
+                            if (prepayNotice != null) {
+                                Text(prepayNotice, color = Teal700, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+
+                        else -> Text("正在准备费用信息…")
+                    }
+                }
+            },
+            confirmButton = {
+                val current = quote
+                if (current != null && !current.prepaid) {
+                    TextButton(
+                        onClick = { onPrepay(order.orderNo) },
+                        enabled = prepayingOrderNo == null
+                    ) {
+                        Text(if (prepayingOrderNo == order.orderNo) "预缴中…" else "预缴 ￥${formatMoney(current.feeAmount)}")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    quoteTarget = null
+                    onClearQuote()
+                }) { Text("关闭") }
+            }
+        )
+    }
+
+    invoiceTarget?.let { order ->
+        InvoiceDialog(
+            order = order,
+            notice = invoiceNotice,
+            onDismiss = {
+                invoiceTarget = null
+                onClearInvoiceNotice()
+            },
+            onSubmit = { titleType, titleName, taxNo, email ->
+                onApplyInvoice(order.orderNo, titleType, titleName, taxNo, email)
+            }
+        )
+    }
+
+    refundTarget?.let { order ->
+        RefundDialog(
+            order = order,
+            notice = refundNotice,
+            onDismiss = {
+                refundTarget = null
+                onClearRefundNotice()
+            },
+            onSubmit = { reason -> onApplyRefund(order.orderNo, reason) }
+        )
+    }
 }
 
 @Composable
-private fun OrderCard(order: ParkingOrder, paying: Boolean, onPay: () -> Unit) {
+private fun OrderCard(
+    order: ParkingOrder,
+    paying: Boolean,
+    onPay: () -> Unit,
+    onQuote: () -> Unit,
+    onInvoice: () -> Unit,
+    onRefund: () -> Unit
+) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
@@ -221,10 +353,18 @@ private fun OrderCard(order: ParkingOrder, paying: Boolean, onPay: () -> Unit) {
                 Column(Modifier.weight(1f)) {
                     Text("应付金额", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(
-                        "￥${money(order.payAmount)}",
+                        "￥${formatMoney(order.payAmount)}",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
+                    if (order.discountAmount > 0) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "原价 ￥${formatMoney(order.feeAmount)} · 已减免 ￥${formatMoney(order.discountAmount)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Teal700
+                        )
+                    }
                 }
                 if (order.payable) {
                     Button(
@@ -234,10 +374,149 @@ private fun OrderCard(order: ParkingOrder, paying: Boolean, onPay: () -> Unit) {
                     ) {
                         Text(if (paying) "支付中…" else "立即支付")
                     }
+                } else if (order.running) {
+                    Button(
+                        onClick = onQuote,
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("查看当前费用")
+                    }
+                }
+            }
+            if (order.paid) {
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onInvoice, shape = RoundedCornerShape(12.dp)) {
+                        Text("申请开票")
+                    }
+                    OutlinedButton(onClick = onRefund, shape = RoundedCornerShape(12.dp)) {
+                        Text("申请退款")
+                    }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun InvoiceDialog(
+    order: ParkingOrder,
+    notice: String?,
+    onDismiss: () -> Unit,
+    onSubmit: (String, String, String, String) -> Unit
+) {
+    var titleType by rememberSaveable { mutableStateOf("PERSONAL") }
+    var titleName by rememberSaveable { mutableStateOf("") }
+    var taxNo by rememberSaveable { mutableStateOf("") }
+    var email by rememberSaveable { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("申请电子发票") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "订单 ${order.orderNo} · 金额 ￥${formatMoney(order.payAmount)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = titleType == "PERSONAL",
+                        onClick = { titleType = "PERSONAL" },
+                        label = { Text("个人") }
+                    )
+                    FilterChip(
+                        selected = titleType == "COMPANY",
+                        onClick = { titleType = "COMPANY" },
+                        label = { Text("单位") }
+                    )
+                }
+                OutlinedTextField(
+                    value = titleName,
+                    onValueChange = { titleName = it },
+                    label = { Text("发票抬头") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (titleType == "COMPANY") {
+                    OutlinedTextField(
+                        value = taxNo,
+                        onValueChange = { taxNo = it },
+                        label = { Text("纳税人识别号") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it },
+                    label = { Text("接收邮箱（选填）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (notice != null) {
+                    Text(
+                        notice,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (notice.contains("已提交")) Teal700 else MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onSubmit(titleType, titleName, taxNo, email) },
+                enabled = titleName.isNotBlank()
+            ) { Text("提交申请") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("关闭") }
+        }
+    )
+}
+
+@Composable
+private fun RefundDialog(
+    order: ParkingOrder,
+    notice: String?,
+    onDismiss: () -> Unit,
+    onSubmit: (String) -> Unit
+) {
+    var reason by rememberSaveable { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("申请退款") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "订单 ${order.orderNo} · 可退 ￥${formatMoney(order.payAmount)}，提交后由运营方审核。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = reason,
+                    onValueChange = { reason = it },
+                    label = { Text("退款原因") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (notice != null) {
+                    Text(
+                        notice,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (notice.contains("已提交")) Teal700 else MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSubmit(reason) }) { Text("提交申请") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("关闭") }
+        }
+    )
 }
 
 @Composable
@@ -249,5 +528,3 @@ private fun OrderStatusChip(order: ParkingOrder) {
     }
     InfoChip(text = text, container = container, contentColor = content)
 }
-
-private fun money(value: Double): String = String.format(Locale.CHINA, "%.2f", value)
