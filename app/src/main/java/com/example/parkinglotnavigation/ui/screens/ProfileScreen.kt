@@ -64,6 +64,12 @@ fun ProfileContent(
     onOpenSettings: () -> Unit,
     onOpenFavorites: () -> Unit,
     onOpenPayment: () -> Unit,
+    onOpenVehicles: () -> Unit,
+    onOpenMonthlyCards: () -> Unit,
+    onOpenFindCar: () -> Unit,
+    onOpenNotices: () -> Unit,
+    onOpenInvoices: () -> Unit,
+    onOpenRefunds: () -> Unit,
     onNavigateReservation: (Reservation) -> Unit,
     onCancelReservation: (String) -> Unit,
     onLogout: () -> Unit
@@ -219,6 +225,48 @@ fun ProfileContent(
                 subtitle = "按车牌查询临停订单并在线支付",
                 icon = { Icon(AppIcons.Payment, contentDescription = null, tint = Teal700) },
                 onClick = onOpenPayment
+            )
+            HorizontalDivider(Modifier.padding(vertical = 4.dp))
+            MenuRow(
+                title = "我的车辆",
+                subtitle = "绑定/解绑车牌，默认车牌自动带出",
+                icon = { Icon(AppIcons.Person, contentDescription = null, tint = Teal700) },
+                onClick = onOpenVehicles
+            )
+            HorizontalDivider(Modifier.padding(vertical = 4.dp))
+            MenuRow(
+                title = "我的月卡",
+                subtitle = "自助开卡、续费与自动续费",
+                icon = { Icon(AppIcons.Payment, contentDescription = null, tint = Teal700) },
+                onClick = onOpenMonthlyCards
+            )
+            HorizontalDivider(Modifier.padding(vertical = 4.dp))
+            MenuRow(
+                title = "反向寻车",
+                subtitle = "查看我的车位并导航过去",
+                icon = { Icon(AppIcons.LocationOn, contentDescription = null, tint = Teal700) },
+                onClick = onOpenFindCar
+            )
+            HorizontalDivider(Modifier.padding(vertical = 4.dp))
+            MenuRow(
+                title = "消息中心",
+                subtitle = if (state.unreadNotices > 0) "${state.unreadNotices} 条未读消息" else "支付、预约与月卡提醒",
+                icon = { Icon(AppIcons.Info, contentDescription = null, tint = Teal700) },
+                onClick = onOpenNotices
+            )
+            HorizontalDivider(Modifier.padding(vertical = 4.dp))
+            MenuRow(
+                title = "我的发票",
+                subtitle = "查看开票申请与进度",
+                icon = { Icon(AppIcons.DateRange, contentDescription = null, tint = Teal700) },
+                onClick = onOpenInvoices
+            )
+            HorizontalDivider(Modifier.padding(vertical = 4.dp))
+            MenuRow(
+                title = "我的退款",
+                subtitle = "查看退款申请与审批进度",
+                icon = { Icon(AppIcons.Warning, contentDescription = null, tint = Teal700) },
+                onClick = onOpenRefunds
             )
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
             MenuRow(

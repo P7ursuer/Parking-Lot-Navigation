@@ -23,16 +23,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.parkinglotnavigation.data.Reservation
+import com.example.parkinglotnavigation.data.ReservationStatus
+import com.example.parkinglotnavigation.ui.screens.FindCarScreen
 import com.example.parkinglotnavigation.ui.screens.HistoryScreen
 import com.example.parkinglotnavigation.ui.screens.IndoorNavigationScreen
+import com.example.parkinglotnavigation.ui.screens.InvoicesScreen
 import com.example.parkinglotnavigation.ui.screens.LoginScreen
 import com.example.parkinglotnavigation.ui.screens.MainScreen
+import com.example.parkinglotnavigation.ui.screens.MonthlyCardScreen
+import com.example.parkinglotnavigation.ui.screens.NoticesScreen
 import com.example.parkinglotnavigation.ui.screens.OutdoorNavigationScreen
 import com.example.parkinglotnavigation.ui.screens.ParkingDetailScreen
 import com.example.parkinglotnavigation.ui.screens.PaymentScreen
+import com.example.parkinglotnavigation.ui.screens.RefundsScreen
 import com.example.parkinglotnavigation.ui.screens.RegisterScreen
 import com.example.parkinglotnavigation.ui.screens.SettingsScreen
 import com.example.parkinglotnavigation.ui.screens.SpotMapScreen
+import com.example.parkinglotnavigation.ui.screens.VehiclesScreen
 import com.example.parkinglotnavigation.util.distanceMeters
 import com.example.parkinglotnavigation.util.rememberLocationService
 import kotlinx.coroutines.delay
@@ -119,6 +127,12 @@ fun ParkingApp(viewModel: AppViewModel) {
                 onOpenSettings = { viewModel.navigate(AppScreen.Settings) },
                 onOpenFavorites = { viewModel.switchTab(MainTab.FAVORITES) },
                 onOpenPayment = viewModel::openPayment,
+                onOpenVehicles = viewModel::openVehicles,
+                onOpenMonthlyCards = viewModel::openMonthlyCards,
+                onOpenFindCar = viewModel::openFindCar,
+                onOpenNotices = viewModel::openNotices,
+                onOpenInvoices = viewModel::openInvoices,
+                onOpenRefunds = viewModel::openRefunds,
                 onNavigateReservation = {
                     viewModel.navigate(AppScreen.OutdoorNavigation(it.lotId, it.id))
                 },
@@ -239,10 +253,118 @@ fun ParkingApp(viewModel: AppViewModel) {
                 error = viewModel.ordersError,
                 payingOrderNo = viewModel.payingOrderNo,
                 notice = viewModel.paymentNotice,
+                quote = viewModel.quote,
+                quoteLoading = viewModel.quoteLoading,
+                quoteError = viewModel.quoteError,
+                prepayingOrderNo = viewModel.prepayingOrderNo,
+                prepayNotice = viewModel.prepayNotice,
+                invoiceNotice = viewModel.invoiceNotice,
+                refundNotice = viewModel.refundNotice,
                 onBack = viewModel::back,
                 onSearch = viewModel::searchOrders,
                 onPay = viewModel::payOrder,
-                onClearNotice = viewModel::clearPaymentNotice
+                onClearNotice = viewModel::clearPaymentNotice,
+                onQuote = viewModel::loadQuote,
+                onClearQuote = viewModel::clearQuote,
+                onPrepay = viewModel::prepay,
+                onApplyInvoice = viewModel::applyInvoice,
+                onClearInvoiceNotice = viewModel::clearInvoiceNotice,
+                onApplyRefund = viewModel::applyRefund,
+                onClearRefundNotice = viewModel::clearRefundNotice,
+                onOpenInvoices = viewModel::openInvoices,
+                onOpenRefunds = viewModel::openRefunds
+            )
+
+            AppScreen.Vehicles -> VehiclesScreen(
+                vehicles = viewModel.vehicles,
+                loading = viewModel.vehiclesLoading,
+                error = viewModel.vehiclesError,
+                busy = viewModel.vehicleBusy,
+                onBack = viewModel::back,
+                onBind = viewModel::bindVehicle,
+                onUnbind = viewModel::unbindVehicle
+            )
+
+            AppScreen.MonthlyCards -> MonthlyCardScreen(
+                cards = viewModel.monthlyCards,
+                prices = viewModel.monthlyCardPrices,
+                loading = viewModel.cardsLoading,
+                error = viewModel.cardsError,
+                busy = viewModel.cardBusy,
+                notice = viewModel.cardNotice,
+                onBack = viewModel::back,
+                onOpen = viewModel::openMonthlyCard,
+                onRenew = viewModel::renewMonthlyCard,
+                onAutoRenew = viewModel::toggleMonthlyCardAutoRenew
+            )
+
+            AppScreen.FindCar -> FindCarScreen(
+                initialPlate = viewModel.findCarPlate,
+                current = viewModel.currentParking,
+                loading = viewModel.findCarLoading,
+                error = viewModel.findCarError,
+                onBack = viewModel::back,
+                onSearch = viewModel::searchParking,
+                onNavigate = viewModel::navigateToParkedSpot
+            )
+
+            is AppScreen.FindCarRoute -> {
+                val lot = state.lots.firstOrNull { it.id == screen.lotId }
+                val floor = lot?.floors?.firstOrNull { it.id == screen.floorId }
+                if (lot == null || floor == null) {
+                    MissingScreen(onBack = viewModel::back)
+                } else {
+                    val parkedReservation = Reservation(
+                        id = "find-car",
+                        lotId = screen.lotId,
+                        lotName = lot.name,
+                        floorId = screen.floorId,
+                        floorName = floor.name,
+                        spotId = screen.spotId,
+                        spotCode = screen.spotNo,
+                        createdAt = now,
+                        expiresAt = now,
+                        status = ReservationStatus.ARRIVED
+                    )
+                    IndoorNavigationScreen(
+                        lot = lot,
+                        reservation = parkedReservation,
+                        spotStatuses = state.spotStatuses,
+                        voiceEnabled = state.settings.voiceGuidance,
+                        distanceUnit = state.settings.distanceUnit,
+                        initialPlate = "",
+                        entryLoading = false,
+                        entryError = null,
+                        onExit = viewModel::back,
+                        onArrived = {},
+                        onVoiceToggle = viewModel::setVoiceGuidance,
+                        confirmEntryEnabled = false
+                    )
+                }
+            }
+
+            AppScreen.Notices -> NoticesScreen(
+                notices = viewModel.notices,
+                unread = state.unreadNotices,
+                loading = viewModel.noticesLoading,
+                error = viewModel.noticesError,
+                onBack = viewModel::back,
+                onRead = viewModel::readNotice,
+                onReadAll = viewModel::readAllNotices
+            )
+
+            AppScreen.Invoices -> InvoicesScreen(
+                invoices = viewModel.invoices,
+                loading = viewModel.invoicesLoading,
+                error = viewModel.invoicesError,
+                onBack = viewModel::back
+            )
+
+            AppScreen.Refunds -> RefundsScreen(
+                refunds = viewModel.refunds,
+                loading = viewModel.refundsLoading,
+                error = viewModel.refundsError,
+                onBack = viewModel::back
             )
         }
     }

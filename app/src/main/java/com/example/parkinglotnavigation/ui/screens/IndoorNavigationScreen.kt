@@ -95,7 +95,9 @@ fun IndoorNavigationScreen(
     entryError: String?,
     onExit: () -> Unit,
     onArrived: (String) -> Unit,
-    onVoiceToggle: (Boolean) -> Unit
+    onVoiceToggle: (Boolean) -> Unit,
+    /** 反向寻车复用室内导航时关闭「确认入场」弹窗 */
+    confirmEntryEnabled: Boolean = true
 ) {
     val floor = lot.floors.firstOrNull { it.id == reservation.floorId } ?: lot.floors.firstOrNull()
     val targetSpot = floor?.spots?.firstOrNull { it.id == reservation.spotId }
@@ -404,7 +406,7 @@ fun IndoorNavigationScreen(
         }
     }
 
-    if (arrived) {
+    if (arrived && confirmEntryEnabled) {
         var entryPlate by rememberSaveable { mutableStateOf(initialPlate) }
         AlertDialog(
             onDismissRequest = {},
