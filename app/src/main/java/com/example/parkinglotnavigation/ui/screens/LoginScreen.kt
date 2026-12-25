@@ -48,6 +48,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.parkinglotnavigation.BuildConfig
 import com.example.parkinglotnavigation.ui.components.AppIcons
 import com.example.parkinglotnavigation.ui.theme.Teal700
 import kotlinx.coroutines.delay
@@ -314,7 +315,7 @@ fun LoginScreen(
             ) {
                 Text(
                     text = "车场与室内导航数据由后台管理系统统一下发，请确认服务已启动" +
-                        "（默认 http://127.0.0.1:8080，可执行 adb reverse tcp:8080 tcp:8080 映射端口）。" +
+                        "（当前地址 ${BuildConfig.API_BASE_URL}，手机与电脑需在同一局域网）。" +
                         "首次进入时客户端会自动同步配置包。",
                     modifier = Modifier.padding(14.dp),
                     style = MaterialTheme.typography.bodySmall,
