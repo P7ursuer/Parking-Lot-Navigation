@@ -1,6 +1,7 @@
 package com.example.parkinglotnavigation.data
 
 import android.util.Log
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -24,6 +25,31 @@ class ApiClient(private val baseUrl: String) {
         request("POST", path, body, token)
 
     fun delete(path: String, token: String? = null): JSONObject = request("DELETE", path, null, token)
+
+    /** 列表接口：服务端直接返回 JSON 数组（如我的车牌、发票、退款） */
+    fun getArray(path: String, token: String? = null): JSONArray {
+        val connection = (URL(baseUrl.trimEnd('/') + path).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 5_000
+            readTimeout = 8_000
+            setRequestProperty("Accept", "application/json")
+            if (!token.isNullOrBlank()) setRequestProperty("Authorization", "Bearer $token")
+        }
+        try {
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            if (status !in 200..299) {
+                val error = runCatching { JSONObject(text) }.getOrNull()
+                val message = error?.optString("error")?.takeUnless { it.isBlank() }
+                    ?: "请求失败（HTTP $status）"
+                throw ApiError(status, message, error?.optString("code")?.takeUnless { it.isBlank() })
+            }
+            return if (text.isBlank()) JSONArray() else JSONArray(text)
+        } finally {
+            connection.disconnect()
+        }
+    }
 
     /**
      * 条件 GET：携带 If-None-Match，服务端返回 304 时 body 为 null。

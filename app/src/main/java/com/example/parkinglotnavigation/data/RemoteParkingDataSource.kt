@@ -181,6 +181,10 @@ class RemoteParkingDataSource(
             _state.update { it.copy(reservations = reservations) }
             store.replaceReservations(reservations)
             json.optJSONObject("user")?.let { preferences.saveUser(parseUser(it)) }
+            val unread = json.optInt("unreadNotices", -1)
+            if (unread >= 0) {
+                _state.update { it.copy(unreadNotices = unread) }
+            }
         } catch (e: ApiError) {
             if (e.status == 401) clearSession()
         } catch (e: Exception) {
@@ -287,7 +291,7 @@ class RemoteParkingDataSource(
         preferences.saveToken(null)
         preferences.saveUser(null)
         _syncStatus.value = SyncStatus.OFFLINE
-        _state.update { it.copy(user = null, reservations = emptyList()) }
+        _state.update { it.copy(user = null, reservations = emptyList(), unreadNotices = 0) }
         scope.launch { store.replaceReservations(emptyList()) }
     }
 
@@ -415,12 +419,249 @@ class RemoteParkingDataSource(
         exitTime = if (json.isNull("exitTime")) null else json.optLong("exitTime").takeIf { it > 0 },
         parkingMinutes = json.optInt("parkingMinutes"),
         feeAmount = json.optDouble("feeAmount", 0.0),
+        discountAmount = json.optDouble("discountAmount", 0.0),
         payAmount = json.optDouble("payAmount", 0.0),
         payStatus = json.optString("payStatus"),
         payChannel = if (json.isNull("payChannel")) null else json.optString("payChannel").takeIf { it.isNotBlank() },
         payTime = if (json.isNull("payTime")) null else json.optLong("payTime").takeIf { it > 0 },
         settled = json.optBoolean("settled", true)
     )
+
+    // ---------------------------------------------------------------- 预缴 / 车辆 / 月卡 / 消息 / 发票 / 退款
+
+    /** 统一带上登录令牌执行请求，网络异常转成可展示的错误 */
+    private suspend fun <T> withToken(block: suspend (String) -> T): Result<T> {
+        val current = token
+            ?: return Result.failure(ApiError(401, "登录已失效，请重新登录", "UNAUTHORIZED"))
+        return try {
+            Result.success(withContext(Dispatchers.IO) { block(current) })
+        } catch (e: Exception) {
+            Log.e(TAG, "请求失败", e)
+            Result.failure(
+                if (e is ApiError) e
+                else ApiError(0, "无法连接后台管理系统（$baseUrl）：${e.javaClass.simpleName}", null)
+            )
+        }
+    }
+
+    override suspend fun quote(orderNo: String): Result<FeeQuote> = withToken { current ->
+        val json = client.get("/api/app/orders/${encode(orderNo)}/quote", current)
+        FeeQuote(
+            orderNo = json.optString("orderNo"),
+            plateNo = json.optString("plateNo"),
+            lotName = json.optString("lotName").takeIf { it.isNotBlank() },
+            entranceTime = json.optLong("entranceTime"),
+            parkingMinutes = json.optInt("parkingMinutes"),
+            feeAmount = json.optDouble("feeAmount", 0.0),
+            monthlyCard = json.optBoolean("monthlyCard", false),
+            prepaid = json.optBoolean("prepaid", false),
+            paidAmount = json.optDouble("paidAmount", 0.0)
+        )
+    }
+
+    override suspend fun prepay(orderNo: String, channel: String): Result<ParkingOrder> = withToken { current ->
+        val json = client.post(
+            "/api/app/orders/${encode(orderNo)}/prepay",
+            JSONObject().put("channel", channel),
+            current
+        )
+        parseOrder(json)
+    }
+
+    override suspend fun vehicles(): Result<List<Vehicle>> = withToken { current ->
+        val array = client.getArray("/api/app/vehicles", current)
+        (0 until array.length()).map { parseVehicle(array.getJSONObject(it)) }
+    }
+
+    override suspend fun bindVehicle(plateNo: String): Result<Vehicle> = withToken { current ->
+        val json = client.post(
+            "/api/app/vehicles",
+            JSONObject().put("plateNo", plateNo.trim().uppercase()),
+            current
+        )
+        parseVehicle(json)
+    }
+
+    override suspend fun unbindVehicle(vehicleId: Long): Result<Unit> = withToken { current ->
+        client.delete("/api/app/vehicles/$vehicleId", current)
+        Unit
+    }
+
+    override suspend fun loadMonthlyCards(): Result<MonthlyCardOverview> = withToken { current ->
+        val json = client.get("/api/app/monthly-cards", current)
+        val cards = mutableListOf<MonthlyCard>()
+        val array = json.optJSONArray("cards") ?: JSONArray()
+        for (i in 0 until array.length()) {
+            cards += parseMonthlyCard(array.getJSONObject(i))
+        }
+        val prices = json.optJSONObject("prices")
+        MonthlyCardOverview(
+            cards = cards,
+            prices = MonthlyCardPrices(
+                monthPrice = prices?.optDouble("monthPrice", 200.0) ?: 200.0,
+                yearPrice = prices?.optDouble("yearPrice", 2000.0) ?: 2000.0
+            )
+        )
+    }
+
+    override suspend fun openMonthlyCard(plateNo: String, cardType: String): Result<MonthlyCard> =
+        withToken { current ->
+            val json = client.post(
+                "/api/app/monthly-cards",
+                JSONObject().put("plateNo", plateNo.trim().uppercase()).put("cardType", cardType),
+                current
+            )
+            parseMonthlyCard(json)
+        }
+
+    override suspend fun renewMonthlyCard(cardId: Long): Result<MonthlyCard> = withToken { current ->
+        val json = client.post("/api/app/monthly-cards/$cardId/renew", null, current)
+        parseMonthlyCard(json)
+    }
+
+    override suspend fun setMonthlyCardAutoRenew(cardId: Long, enabled: Boolean): Result<MonthlyCard> =
+        withToken { current ->
+            val json = client.post(
+                "/api/app/monthly-cards/$cardId/auto-renew",
+                JSONObject().put("enabled", enabled),
+                current
+            )
+            parseMonthlyCard(json)
+        }
+
+    override suspend fun currentParking(plateNo: String): Result<CurrentParking> = withToken { current ->
+        val json = client.get("/api/app/parking/current?plateNo=${encode(plateNo.trim())}", current)
+        CurrentParking(
+            parked = json.optBoolean("parked", false),
+            orderNo = json.optString("orderNo").takeIf { it.isNotBlank() },
+            plateNo = json.optString("plateNo"),
+            lotId = json.optString("lotId").takeIf { it.isNotBlank() },
+            lotName = json.optString("lotName").takeIf { it.isNotBlank() },
+            floorId = json.optString("floorId").takeIf { it.isNotBlank() },
+            floorName = json.optString("floorName").takeIf { it.isNotBlank() },
+            spotId = json.optString("spotId").takeIf { it.isNotBlank() },
+            spotNo = json.optString("spotNo").takeIf { it.isNotBlank() },
+            entranceTime = if (json.isNull("entranceTime")) null else json.optLong("entranceTime").takeIf { it > 0 },
+            parkingMinutes = json.optInt("parkingMinutes"),
+            feeAmount = json.optDouble("feeAmount", 0.0),
+            paidAmount = json.optDouble("paidAmount", 0.0),
+            payStatus = json.optString("payStatus")
+        )
+    }
+
+    override suspend fun loadNotices(): Result<NoticeOverview> = withToken { current ->
+        val json = client.get("/api/app/notices", current)
+        val notices = mutableListOf<AppNotice>()
+        val array = json.optJSONArray("notices") ?: JSONArray()
+        for (i in 0 until array.length()) {
+            notices += parseNotice(array.getJSONObject(i))
+        }
+        val unread = json.optInt("unread", notices.count { !it.read })
+        _state.update { it.copy(unreadNotices = unread) }
+        NoticeOverview(unread, notices)
+    }
+
+    override suspend fun readNotice(noticeId: Long) {
+        val current = token ?: return
+        runCatching { withContext(Dispatchers.IO) { client.post("/api/app/notices/$noticeId/read", null, current) } }
+        _state.update { state ->
+            state.copy(unreadNotices = (state.unreadNotices - 1).coerceAtLeast(0))
+        }
+    }
+
+    override suspend fun readAllNotices() {
+        val current = token ?: return
+        runCatching { withContext(Dispatchers.IO) { client.post("/api/app/notices/read-all", null, current) } }
+        _state.update { it.copy(unreadNotices = 0) }
+    }
+
+    override suspend fun invoices(): Result<List<InvoiceRecord>> = withToken { current ->
+        val array = client.getArray("/api/app/invoices", current)
+        (0 until array.length()).map { parseInvoice(array.getJSONObject(it)) }
+    }
+
+    override suspend fun applyInvoice(
+        orderNo: String,
+        titleType: String,
+        titleName: String,
+        taxNo: String?,
+        email: String?
+    ): Result<InvoiceRecord> = withToken { current ->
+        val body = JSONObject()
+            .put("orderNo", orderNo)
+            .put("titleType", titleType)
+            .put("titleName", titleName)
+        taxNo?.takeIf { it.isNotBlank() }?.let { body.put("taxNo", it.trim()) }
+        email?.takeIf { it.isNotBlank() }?.let { body.put("email", it.trim()) }
+        parseInvoice(client.post("/api/app/invoices", body, current))
+    }
+
+    override suspend fun refunds(): Result<List<RefundRecord>> = withToken { current ->
+        val array = client.getArray("/api/app/refunds", current)
+        (0 until array.length()).map { parseRefund(array.getJSONObject(it)) }
+    }
+
+    override suspend fun applyRefund(orderNo: String, reason: String?): Result<RefundRecord> =
+        withToken { current ->
+            val body = JSONObject().put("orderNo", orderNo)
+            reason?.takeIf { it.isNotBlank() }?.let { body.put("reason", it.trim()) }
+            parseRefund(client.post("/api/app/refunds", body, current))
+        }
+
+    private fun parseVehicle(json: JSONObject) = Vehicle(
+        id = json.optLong("id"),
+        plateNo = json.optString("plateNo"),
+        isDefault = json.optBoolean("default", json.optBoolean("isDefault", false))
+    )
+
+    private fun parseMonthlyCard(json: JSONObject) = MonthlyCard(
+        id = json.optLong("id"),
+        plateNo = json.optString("plateNo"),
+        cardType = json.optString("cardType", "MONTH"),
+        startTime = if (json.isNull("startTime")) null else json.optLong("startTime").takeIf { it > 0 },
+        endTime = if (json.isNull("endTime")) null else json.optLong("endTime").takeIf { it > 0 },
+        price = json.optDouble("price", 0.0),
+        status = json.optString("status", "ACTIVE"),
+        autoRenew = json.optBoolean("autoRenew", false),
+        daysLeft = if (json.isNull("daysLeft")) null else json.optInt("daysLeft")
+    )
+
+    private fun parseNotice(json: JSONObject) = AppNotice(
+        id = json.optLong("id"),
+        type = json.optString("type"),
+        title = json.optString("title"),
+        content = json.optString("content"),
+        relatedNo = json.optString("relatedNo").takeIf { it.isNotBlank() },
+        read = json.optBoolean("read", false),
+        createTime = json.optLong("createTime")
+    )
+
+    private fun parseInvoice(json: JSONObject) = InvoiceRecord(
+        id = json.optLong("id"),
+        orderNo = json.optString("orderNo"),
+        plateNo = json.optString("plateNo").takeIf { it.isNotBlank() },
+        amount = json.optDouble("amount", 0.0),
+        titleType = json.optString("titleType", "PERSONAL"),
+        titleName = json.optString("titleName"),
+        taxNo = json.optString("taxNo").takeIf { it.isNotBlank() },
+        email = json.optString("email").takeIf { it.isNotBlank() },
+        status = json.optString("status"),
+        remark = json.optString("remark").takeIf { it.isNotBlank() },
+        createTime = json.optLong("createTime")
+    )
+
+    private fun parseRefund(json: JSONObject) = RefundRecord(
+        orderNo = json.optString("orderNo"),
+        refundNo = json.optString("refundNo"),
+        amount = json.optDouble("amount", 0.0),
+        reason = json.optString("reason").takeIf { it.isNotBlank() },
+        status = json.optString("status"),
+        remark = json.optString("remark").takeIf { it.isNotBlank() },
+        createTime = json.optLong("createTime")
+    )
+
+    private fun encode(value: String): String =
+        java.net.URLEncoder.encode(value, Charsets.UTF_8.name())
 
     // ---------------------------------------------------------------- 偏好
 

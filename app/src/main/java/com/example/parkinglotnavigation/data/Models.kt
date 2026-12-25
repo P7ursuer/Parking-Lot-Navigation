@@ -123,6 +123,7 @@ data class ParkingOrder(
     val exitTime: Long?,
     val parkingMinutes: Int,
     val feeAmount: Double,
+    val discountAmount: Double,
     val payAmount: Double,
     val payStatus: String,
     val payChannel: String?,
@@ -133,7 +134,117 @@ data class ParkingOrder(
 
     /** 已出场结算且未支付，才允许在线缴费 */
     val payable: Boolean get() = payStatus == "UNPAID" && settled
+
+    /** 车辆仍在场内，可查看当前费用并预缴 */
+    val running: Boolean get() = !settled && payStatus != "PAID"
 }
+
+/** 车主绑定车牌 */
+data class Vehicle(
+    val id: Long,
+    val plateNo: String,
+    val isDefault: Boolean
+)
+
+/** 我的月卡 */
+data class MonthlyCard(
+    val id: Long,
+    val plateNo: String,
+    val cardType: String,
+    val startTime: Long?,
+    val endTime: Long?,
+    val price: Double,
+    val status: String,
+    val autoRenew: Boolean,
+    val daysLeft: Int?
+) {
+    val active: Boolean get() = status == "ACTIVE"
+    val yearCard: Boolean get() = cardType == "YEAR"
+}
+
+/** 开卡价格 */
+data class MonthlyCardPrices(
+    val monthPrice: Double,
+    val yearPrice: Double
+)
+
+data class MonthlyCardOverview(
+    val cards: List<MonthlyCard>,
+    val prices: MonthlyCardPrices
+)
+
+/** 站内消息 */
+data class AppNotice(
+    val id: Long,
+    val type: String,
+    val title: String,
+    val content: String,
+    val relatedNo: String?,
+    val read: Boolean,
+    val createTime: Long
+)
+
+data class NoticeOverview(
+    val unread: Int,
+    val notices: List<AppNotice>
+)
+
+/** 发票申请 */
+data class InvoiceRecord(
+    val id: Long,
+    val orderNo: String,
+    val plateNo: String?,
+    val amount: Double,
+    val titleType: String,
+    val titleName: String,
+    val taxNo: String?,
+    val email: String?,
+    val status: String,
+    val remark: String?,
+    val createTime: Long
+)
+
+/** 退款申请 */
+data class RefundRecord(
+    val orderNo: String,
+    val refundNo: String,
+    val amount: Double,
+    val reason: String?,
+    val status: String,
+    val remark: String?,
+    val createTime: Long
+)
+
+/** 车辆当前在场信息（反向寻车） */
+data class CurrentParking(
+    val parked: Boolean,
+    val orderNo: String?,
+    val plateNo: String,
+    val lotId: String?,
+    val lotName: String?,
+    val floorId: String?,
+    val floorName: String?,
+    val spotId: String?,
+    val spotNo: String?,
+    val entranceTime: Long?,
+    val parkingMinutes: Int,
+    val feeAmount: Double,
+    val paidAmount: Double,
+    val payStatus: String
+)
+
+/** 出场前费用试算 */
+data class FeeQuote(
+    val orderNo: String,
+    val plateNo: String,
+    val lotName: String?,
+    val entranceTime: Long,
+    val parkingMinutes: Int,
+    val feeAmount: Double,
+    val monthlyCard: Boolean,
+    val prepaid: Boolean,
+    val paidAmount: Double
+)
 
 data class UserSession(
     val phone: String,
@@ -169,7 +280,9 @@ data class ParkingState(
     /** 后台配置包版本，来自 /api/app/bootstrap */
     val configRev: Long? = null,
     /** 预约保留时长（分钟），由配置包下发 */
-    val reservationHoldMinutes: Int = 30
+    val reservationHoldMinutes: Int = 30,
+    /** 未读站内消息数，来自 /api/app/me */
+    val unreadNotices: Int = 0
 ) {
     fun statusOf(spotId: String): SpotStatus = spotStatuses[spotId] ?: SpotStatus.FREE
 

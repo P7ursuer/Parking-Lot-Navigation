@@ -41,6 +41,13 @@ fun formatCountdown(millis: Long): String {
 fun formatDateTime(timestamp: Long): String =
     SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(timestamp))
 
+/** 日期，形如 2026-01-28；时间戳为空或 0 时返回占位 */
+fun formatDate(timestamp: Long?): String =
+    if (timestamp == null || timestamp <= 0) "--" else
+        SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(Date(timestamp))
+
+fun formatMoney(value: Double): String = String.format(Locale.CHINA, "%.2f", value)
+
 fun maskPhone(phone: String): String =
     if (phone.length >= 11) "${phone.take(3)}****${phone.takeLast(4)}" else phone
 

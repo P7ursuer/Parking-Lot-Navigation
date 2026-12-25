@@ -48,6 +48,53 @@ interface ParkingDataSource {
     /** 在线支付已结算订单 */
     suspend fun payOrder(orderNo: String, channel: String): Result<ParkingOrder>
 
+    /** 出场前费用试算 */
+    suspend fun quote(orderNo: String): Result<FeeQuote>
+
+    /** 出场前预缴 */
+    suspend fun prepay(orderNo: String, channel: String): Result<ParkingOrder>
+
+    // ---- 我的车辆
+    suspend fun vehicles(): Result<List<Vehicle>>
+
+    suspend fun bindVehicle(plateNo: String): Result<Vehicle>
+
+    suspend fun unbindVehicle(vehicleId: Long): Result<Unit>
+
+    // ---- 我的月卡
+    suspend fun loadMonthlyCards(): Result<MonthlyCardOverview>
+
+    suspend fun openMonthlyCard(plateNo: String, cardType: String): Result<MonthlyCard>
+
+    suspend fun renewMonthlyCard(cardId: Long): Result<MonthlyCard>
+
+    suspend fun setMonthlyCardAutoRenew(cardId: Long, enabled: Boolean): Result<MonthlyCard>
+
+    // ---- 反向寻车
+    suspend fun currentParking(plateNo: String): Result<CurrentParking>
+
+    // ---- 站内消息
+    suspend fun loadNotices(): Result<NoticeOverview>
+
+    suspend fun readNotice(noticeId: Long)
+
+    suspend fun readAllNotices()
+
+    // ---- 发票与退款
+    suspend fun invoices(): Result<List<InvoiceRecord>>
+
+    suspend fun applyInvoice(
+        orderNo: String,
+        titleType: String,
+        titleName: String,
+        taxNo: String?,
+        email: String?
+    ): Result<InvoiceRecord>
+
+    suspend fun refunds(): Result<List<RefundRecord>>
+
+    suspend fun applyRefund(orderNo: String, reason: String?): Result<RefundRecord>
+
     fun toggleFavorite(lotId: String)
 
     fun setVoiceGuidance(enabled: Boolean)
