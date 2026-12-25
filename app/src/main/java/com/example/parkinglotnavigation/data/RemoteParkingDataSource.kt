@@ -349,11 +349,14 @@ class RemoteParkingDataSource(
         }
     }
 
-    override suspend fun markArrived(reservationId: String): Result<Unit> {
+    override suspend fun enterParking(reservationId: String, plateNo: String): Result<Unit> {
         val current = token ?: return Result.failure(ApiError(401, "登录已失效", "UNAUTHORIZED"))
         val spotId = _state.value.reservations.firstOrNull { it.id == reservationId }?.spotId
         return try {
-            withContext(Dispatchers.IO) { client.post("/api/app/reservations/$reservationId/arrive", null, current) }
+            val body = JSONObject().put("plateNo", plateNo.trim().uppercase())
+            withContext(Dispatchers.IO) {
+                client.post("/api/app/reservations/$reservationId/entry", body, current)
+            }
             _state.update { state ->
                 state.copy(
                     reservations = state.reservations.map {
@@ -369,6 +372,55 @@ class RemoteParkingDataSource(
             Result.failure(e)
         }
     }
+
+    // ---------------------------------------------------------------- 订单与缴费
+
+    override suspend fun loadOrders(plateNo: String): Result<List<ParkingOrder>> {
+        return try {
+            val path = "/api/app/orders?plateNo=" +
+                java.net.URLEncoder.encode(plateNo.trim(), Charsets.UTF_8.name())
+            val json = withContext(Dispatchers.IO) { client.get(path, token) }
+            val array = json.optJSONArray("orders") ?: JSONArray()
+            val orders = (0 until array.length()).map { parseOrder(array.getJSONObject(it)) }
+            Result.success(orders)
+        } catch (e: Exception) {
+            Log.e(TAG, "订单查询失败", e)
+            Result.failure(
+                if (e is ApiError) e
+                else ApiError(0, "无法连接后台管理系统（$baseUrl）：${e.javaClass.simpleName}", null)
+            )
+        }
+    }
+
+    override suspend fun payOrder(orderNo: String, channel: String): Result<ParkingOrder> {
+        return try {
+            val json = withContext(Dispatchers.IO) {
+                client.post("/api/app/orders/$orderNo/pay", JSONObject().put("channel", channel), token)
+            }
+            Result.success(parseOrder(json))
+        } catch (e: Exception) {
+            Log.e(TAG, "订单支付失败", e)
+            Result.failure(
+                if (e is ApiError) e
+                else ApiError(0, "支付失败：${e.javaClass.simpleName}", null)
+            )
+        }
+    }
+
+    private fun parseOrder(json: JSONObject): ParkingOrder = ParkingOrder(
+        orderNo = json.optString("orderNo"),
+        lotName = json.optString("lotName"),
+        plateNo = json.optString("plateNo"),
+        entranceTime = json.optLong("entranceTime"),
+        exitTime = if (json.isNull("exitTime")) null else json.optLong("exitTime").takeIf { it > 0 },
+        parkingMinutes = json.optInt("parkingMinutes"),
+        feeAmount = json.optDouble("feeAmount", 0.0),
+        payAmount = json.optDouble("payAmount", 0.0),
+        payStatus = json.optString("payStatus"),
+        payChannel = if (json.isNull("payChannel")) null else json.optString("payChannel").takeIf { it.isNotBlank() },
+        payTime = if (json.isNull("payTime")) null else json.optLong("payTime").takeIf { it > 0 },
+        settled = json.optBoolean("settled", true)
+    )
 
     // ---------------------------------------------------------------- 偏好
 

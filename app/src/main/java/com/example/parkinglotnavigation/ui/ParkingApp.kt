@@ -29,6 +29,7 @@ import com.example.parkinglotnavigation.ui.screens.LoginScreen
 import com.example.parkinglotnavigation.ui.screens.MainScreen
 import com.example.parkinglotnavigation.ui.screens.OutdoorNavigationScreen
 import com.example.parkinglotnavigation.ui.screens.ParkingDetailScreen
+import com.example.parkinglotnavigation.ui.screens.PaymentScreen
 import com.example.parkinglotnavigation.ui.screens.RegisterScreen
 import com.example.parkinglotnavigation.ui.screens.SettingsScreen
 import com.example.parkinglotnavigation.ui.screens.SpotMapScreen
@@ -117,6 +118,7 @@ fun ParkingApp(viewModel: AppViewModel) {
                 onOpenHistory = { viewModel.navigate(AppScreen.History) },
                 onOpenSettings = { viewModel.navigate(AppScreen.Settings) },
                 onOpenFavorites = { viewModel.switchTab(MainTab.FAVORITES) },
+                onOpenPayment = viewModel::openPayment,
                 onNavigateReservation = {
                     viewModel.navigate(AppScreen.OutdoorNavigation(it.lotId, it.id))
                 },
@@ -197,8 +199,11 @@ fun ParkingApp(viewModel: AppViewModel) {
                         spotStatuses = state.spotStatuses,
                         voiceEnabled = state.settings.voiceGuidance,
                         distanceUnit = state.settings.distanceUnit,
+                        initialPlate = viewModel.orderPlate,
+                        entryLoading = viewModel.entryLoading,
+                        entryError = viewModel.entryError,
                         onExit = { viewModel.switchTab(MainTab.PROFILE) },
-                        onArrived = { viewModel.markArrived(reservation.id) },
+                        onArrived = { plate -> viewModel.confirmEntry(reservation.id, plate) },
                         onVoiceToggle = viewModel::setVoiceGuidance
                     )
                 }
@@ -225,6 +230,19 @@ fun ParkingApp(viewModel: AppViewModel) {
                 onVoiceGuidanceChange = viewModel::setVoiceGuidance,
                 onDistanceUnitChange = viewModel::setDistanceUnit,
                 onNotificationsChange = viewModel::setNotifications
+            )
+
+            AppScreen.Payment -> PaymentScreen(
+                initialPlate = viewModel.orderPlate,
+                orders = viewModel.orders,
+                loading = viewModel.ordersLoading,
+                error = viewModel.ordersError,
+                payingOrderNo = viewModel.payingOrderNo,
+                notice = viewModel.paymentNotice,
+                onBack = viewModel::back,
+                onSearch = viewModel::searchOrders,
+                onPay = viewModel::payOrder,
+                onClearNotice = viewModel::clearPaymentNotice
             )
         }
     }

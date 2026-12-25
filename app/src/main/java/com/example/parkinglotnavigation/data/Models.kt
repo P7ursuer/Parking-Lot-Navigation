@@ -114,6 +114,27 @@ data class Reservation(
 
 enum class LoginMethod { PHONE, WECHAT, ACCOUNT }
 
+/** 停车订单（缴费页） */
+data class ParkingOrder(
+    val orderNo: String,
+    val lotName: String,
+    val plateNo: String,
+    val entranceTime: Long,
+    val exitTime: Long?,
+    val parkingMinutes: Int,
+    val feeAmount: Double,
+    val payAmount: Double,
+    val payStatus: String,
+    val payChannel: String?,
+    val payTime: Long?,
+    val settled: Boolean
+) {
+    val paid: Boolean get() = payStatus == "PAID"
+
+    /** 已出场结算且未支付，才允许在线缴费 */
+    val payable: Boolean get() = payStatus == "UNPAID" && settled
+}
+
 data class UserSession(
     val phone: String,
     val nickname: String,

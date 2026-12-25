@@ -63,6 +63,7 @@ fun ProfileContent(
     onOpenHistory: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenFavorites: () -> Unit,
+    onOpenPayment: () -> Unit,
     onNavigateReservation: (Reservation) -> Unit,
     onCancelReservation: (String) -> Unit,
     onLogout: () -> Unit
@@ -213,6 +214,13 @@ fun ProfileContent(
         }
 
         SectionCard {
+            MenuRow(
+                title = "停车缴费",
+                subtitle = "按车牌查询临停订单并在线支付",
+                icon = { Icon(AppIcons.Payment, contentDescription = null, tint = Teal700) },
+                onClick = onOpenPayment
+            )
+            HorizontalDivider(Modifier.padding(vertical = 4.dp))
             MenuRow(
                 title = "我的预约记录",
                 subtitle = "查看有效预约与历史记录",

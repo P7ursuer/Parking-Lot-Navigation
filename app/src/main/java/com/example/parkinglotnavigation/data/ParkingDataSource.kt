@@ -39,7 +39,14 @@ interface ParkingDataSource {
 
     suspend fun cancelReservation(reservationId: String): Result<Unit>
 
-    suspend fun markArrived(reservationId: String): Result<Unit>
+    /** 确认入场：到达车位后提交车牌，后台写入场记录并生成停车订单 */
+    suspend fun enterParking(reservationId: String, plateNo: String): Result<Unit>
+
+    /** 按车牌查询停车订单（缴费页） */
+    suspend fun loadOrders(plateNo: String): Result<List<ParkingOrder>>
+
+    /** 在线支付已结算订单 */
+    suspend fun payOrder(orderNo: String, channel: String): Result<ParkingOrder>
 
     fun toggleFavorite(lotId: String)
 

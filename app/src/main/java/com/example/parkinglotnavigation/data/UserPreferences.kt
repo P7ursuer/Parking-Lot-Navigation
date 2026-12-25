@@ -59,6 +59,13 @@ class UserPreferences(context: Context) {
         prefs.edit().putLong(KEY_CONFIG_REV, rev).apply()
     }
 
+    /** 缴费页上次查询的车牌，便于下次直接查询 */
+    fun lastPlate(): String = prefs.getString(KEY_LAST_PLATE, "").orEmpty()
+
+    fun saveLastPlate(plateNo: String) {
+        prefs.edit().putString(KEY_LAST_PLATE, plateNo).apply()
+    }
+
     fun user(): UserSession? {
         val phone = prefs.getString(KEY_USER_PHONE, null) ?: return null
         return UserSession(
@@ -133,6 +140,7 @@ class UserPreferences(context: Context) {
         const val KEY_NOTIFY = "notifications"
         const val KEY_TOKEN = "api_token_secure"
         const val KEY_CONFIG_REV = "config_rev"
+        const val KEY_LAST_PLATE = "last_plate"
         const val KEY_USER_PHONE = "user_phone"
         const val KEY_USER_NAME = "user_name"
         const val KEY_USER_METHOD = "user_method"

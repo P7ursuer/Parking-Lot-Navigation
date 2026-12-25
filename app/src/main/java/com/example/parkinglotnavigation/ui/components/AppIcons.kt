@@ -118,6 +118,14 @@ object AppIcons {
         )
     }
 
+    val Payment: ImageVector by lazy {
+        icon(
+            "Payment",
+            "M20,4H4C2.89,4 2.01,4.89 2.01,6L2,18c0,1.11 0.89,2 2,2h16c1.11,0 2,-0.89 2,-2V6" +
+                "c0,-1.11 -0.89,-2 -2,-2zM20,18H4v-6h16v6zM20,8H4V6h16v2z"
+        )
+    }
+
     val MoreVert: ImageVector by lazy {
         icon(
             "MoreVert",

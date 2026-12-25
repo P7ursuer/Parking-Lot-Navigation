@@ -67,6 +67,7 @@ fun MainScreen(
     onOpenHistory: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenFavorites: () -> Unit,
+    onOpenPayment: () -> Unit,
     onNavigateReservation: (Reservation) -> Unit,
     onCancelReservation: (String) -> Unit,
     onLogout: () -> Unit
@@ -130,6 +131,7 @@ fun MainScreen(
                     onOpenHistory = onOpenHistory,
                     onOpenSettings = onOpenSettings,
                     onOpenFavorites = onOpenFavorites,
+                    onOpenPayment = onOpenPayment,
                     onNavigateReservation = onNavigateReservation,
                     onCancelReservation = onCancelReservation,
                     onLogout = onLogout

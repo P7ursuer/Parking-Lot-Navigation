@@ -9,11 +9,13 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.parkinglotnavigation.BuildConfig
 import com.example.parkinglotnavigation.data.ApiClient
+import com.example.parkinglotnavigation.data.ApiError
 import com.example.parkinglotnavigation.data.AppSettings
 import com.example.parkinglotnavigation.data.CaptchaChallenge
 import com.example.parkinglotnavigation.data.DistanceUnit
 import com.example.parkinglotnavigation.data.LoginMethod
 import com.example.parkinglotnavigation.data.ParkingState
+import com.example.parkinglotnavigation.data.ParkingOrder
 import com.example.parkinglotnavigation.data.RemoteParkingDataSource
 import com.example.parkinglotnavigation.data.ReserveResult
 import com.example.parkinglotnavigation.data.SyncStatus
@@ -34,6 +36,7 @@ sealed interface AppScreen {
     data class IndoorNavigation(val lotId: String, val reservationId: String) : AppScreen
     data object History : AppScreen
     data object Settings : AppScreen
+    data object Payment : AppScreen
 }
 
 enum class MainTab { HOME, FAVORITES, PROFILE }
@@ -76,6 +79,35 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 后端地址（来自 BuildConfig.API_BASE_URL，可在 gradle 用 -PAPI_BASE_URL 覆盖） */
     val serverUrl: String get() = BuildConfig.API_BASE_URL
+
+    // ---------------------------------------------------------------- 确认入场
+
+    var entryLoading by mutableStateOf(false)
+        private set
+
+    var entryError by mutableStateOf<String?>(null)
+        private set
+
+    // ---------------------------------------------------------------- 缴费
+
+    /** 缴费页车牌，默认带出上次查询的车牌 */
+    var orderPlate by mutableStateOf(preferences.lastPlate())
+        private set
+
+    var orders by mutableStateOf<List<ParkingOrder>>(emptyList())
+        private set
+
+    var ordersLoading by mutableStateOf(false)
+        private set
+
+    var ordersError by mutableStateOf<String?>(null)
+        private set
+
+    var payingOrderNo by mutableStateOf<String?>(null)
+        private set
+
+    var paymentNotice by mutableStateOf<String?>(null)
+        private set
 
     private val stack = mutableStateListOf<AppScreen>()
 
@@ -259,13 +291,79 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { source.cancelReservation(reservationId) }
     }
 
-    fun markArrived(reservationId: String) {
+    /** 到达车位后确认入场：写入场记录并生成停车订单 */
+    fun confirmEntry(reservationId: String, plateNo: String) {
+        val plate = plateNo.trim().replace(" ", "").uppercase()
+        if (plate.isBlank() || entryLoading) return
         viewModelScope.launch {
-            source.markArrived(reservationId)
-            activeTab = MainTab.PROFILE
-            stack.clear()
-            stack += AppScreen.Main
+            entryLoading = true
+            entryError = null
+            val result = source.enterParking(reservationId, plate)
+            entryLoading = false
+            result.onSuccess {
+                orderPlate = plate
+                preferences.saveLastPlate(plate)
+                activeTab = MainTab.PROFILE
+                stack.clear()
+                stack += AppScreen.Main
+            }.onFailure { error ->
+                entryError = if (error is ApiError) error.message else "确认入场失败，请检查车牌后重试"
+            }
         }
+    }
+
+    // ---------------------------------------------------------------- 缴费
+
+    fun openPayment() {
+        ordersError = null
+        paymentNotice = null
+        navigate(AppScreen.Payment)
+    }
+
+    /** 按车牌查询停车订单，成功时记住车牌 */
+    fun searchOrders(plateNo: String) {
+        val plate = plateNo.trim().replace(" ", "")
+        if (plate.isBlank()) {
+            ordersError = "请输入车牌号"
+            return
+        }
+        if (ordersLoading) return
+        viewModelScope.launch {
+            ordersLoading = true
+            ordersError = null
+            paymentNotice = null
+            val result = source.loadOrders(plate)
+            ordersLoading = false
+            result.onSuccess { list ->
+                orders = list
+                orderPlate = plate.uppercase()
+                preferences.saveLastPlate(orderPlate)
+                if (list.isEmpty()) {
+                    ordersError = "未查询到该车牌的停车订单"
+                }
+            }.onFailure { ordersError = it.message ?: "订单查询失败，请稍后重试" }
+        }
+    }
+
+    /** 在线支付订单（当前接入服务端沙箱通道，接入支付网关后由渠道回调确认） */
+    fun payOrder(orderNo: String) {
+        if (payingOrderNo != null) return
+        viewModelScope.launch {
+            payingOrderNo = orderNo
+            ordersError = null
+            paymentNotice = null
+            source.payOrder(orderNo, "WECHAT")
+                .onSuccess { updated ->
+                    orders = orders.map { if (it.orderNo == updated.orderNo) updated else it }
+                    paymentNotice = "支付成功，实付 ￥" + String.format(java.util.Locale.CHINA, "%.2f", updated.payAmount)
+                }
+                .onFailure { ordersError = it.message ?: "支付失败，请稍后重试" }
+            payingOrderNo = null
+        }
+    }
+
+    fun clearPaymentNotice() {
+        paymentNotice = null
     }
 
     // ---------------------------------------------------------------- 偏好
