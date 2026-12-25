@@ -32,6 +32,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -46,6 +47,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,6 +76,7 @@ import com.example.parkinglotnavigation.util.rememberBeaconPositioningService
 import com.example.parkinglotnavigation.util.rememberVoiceGuidance
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
@@ -87,8 +90,11 @@ fun IndoorNavigationScreen(
     spotStatuses: Map<String, SpotStatus>,
     voiceEnabled: Boolean,
     distanceUnit: DistanceUnit,
+    initialPlate: String,
+    entryLoading: Boolean,
+    entryError: String?,
     onExit: () -> Unit,
-    onArrived: () -> Unit,
+    onArrived: (String) -> Unit,
     onVoiceToggle: (Boolean) -> Unit
 ) {
     val floor = lot.floors.firstOrNull { it.id == reservation.floorId } ?: lot.floors.firstOrNull()
@@ -399,17 +405,35 @@ fun IndoorNavigationScreen(
     }
 
     if (arrived) {
+        var entryPlate by rememberSaveable { mutableStateOf(initialPlate) }
         AlertDialog(
             onDismissRequest = {},
-            title = { Text("已到达车位") },
+            title = { Text("确认车辆入场") },
             text = {
-                Text(
-                    "您已到达预约车位，车位编号 ${targetSpot.code}。\n" +
-                        "${targetSpot.positionDesc}。"
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "已到达车位 ${targetSpot.code}，确认入场后将写入场记录并生成停车订单，" +
+                            "出场时按实际时长结算。"
+                    )
+                    OutlinedTextField(
+                        value = entryPlate,
+                        onValueChange = { entryPlate = it.uppercase(Locale.CHINA).replace(" ", "") },
+                        singleLine = true,
+                        label = { Text("车牌号") },
+                        placeholder = { Text("如：沪A12345") },
+                        isError = entryError != null,
+                        supportingText = { if (entryError != null) Text(entryError) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             },
             confirmButton = {
-                TextButton(onClick = onArrived) { Text("完成停车") }
+                TextButton(
+                    onClick = { onArrived(entryPlate) },
+                    enabled = entryPlate.isNotBlank() && !entryLoading
+                ) {
+                    Text(if (entryLoading) "提交中…" else "确认入场")
+                }
             }
         )
     }
