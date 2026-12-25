@@ -10,16 +10,24 @@ import androidx.lifecycle.viewModelScope
 import com.example.parkinglotnavigation.BuildConfig
 import com.example.parkinglotnavigation.data.ApiClient
 import com.example.parkinglotnavigation.data.ApiError
+import com.example.parkinglotnavigation.data.AppNotice
 import com.example.parkinglotnavigation.data.AppSettings
 import com.example.parkinglotnavigation.data.CaptchaChallenge
+import com.example.parkinglotnavigation.data.CurrentParking
 import com.example.parkinglotnavigation.data.DistanceUnit
+import com.example.parkinglotnavigation.data.FeeQuote
+import com.example.parkinglotnavigation.data.InvoiceRecord
 import com.example.parkinglotnavigation.data.LoginMethod
+import com.example.parkinglotnavigation.data.MonthlyCard
+import com.example.parkinglotnavigation.data.MonthlyCardPrices
 import com.example.parkinglotnavigation.data.ParkingState
 import com.example.parkinglotnavigation.data.ParkingOrder
+import com.example.parkinglotnavigation.data.RefundRecord
 import com.example.parkinglotnavigation.data.RemoteParkingDataSource
 import com.example.parkinglotnavigation.data.ReserveResult
 import com.example.parkinglotnavigation.data.SyncStatus
 import com.example.parkinglotnavigation.data.UserPreferences
+import com.example.parkinglotnavigation.data.Vehicle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -37,6 +45,19 @@ sealed interface AppScreen {
     data object History : AppScreen
     data object Settings : AppScreen
     data object Payment : AppScreen
+    data object Vehicles : AppScreen
+    data object MonthlyCards : AppScreen
+    data object FindCar : AppScreen
+    data object Notices : AppScreen
+    data object Invoices : AppScreen
+    data object Refunds : AppScreen
+    /** 反向寻车：直接导航到车辆所在车位 */
+    data class FindCarRoute(
+        val lotId: String,
+        val floorId: String,
+        val spotId: String,
+        val spotNo: String
+    ) : AppScreen
 }
 
 enum class MainTab { HOME, FAVORITES, PROFILE }
@@ -364,6 +385,405 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearPaymentNotice() {
         paymentNotice = null
+    }
+
+    // ---------------------------------------------------------------- 我的车辆
+
+    var vehicles by mutableStateOf<List<Vehicle>>(emptyList())
+        private set
+
+    var vehiclesLoading by mutableStateOf(false)
+        private set
+
+    var vehiclesError by mutableStateOf<String?>(null)
+        private set
+
+    var vehicleBusy by mutableStateOf(false)
+        private set
+
+    fun openVehicles() {
+        navigate(AppScreen.Vehicles)
+        loadVehicles()
+    }
+
+    fun loadVehicles() {
+        if (vehiclesLoading) return
+        viewModelScope.launch {
+            vehiclesLoading = true
+            vehiclesError = null
+            source.vehicles()
+                .onSuccess { list ->
+                    vehicles = list
+                    // 缴费页默认带出默认车牌
+                    list.firstOrNull { it.isDefault }?.plateNo?.let { plate ->
+                        if (orderPlate.isBlank()) {
+                            orderPlate = plate
+                            preferences.saveLastPlate(plate)
+                        }
+                    }
+                }
+                .onFailure { vehiclesError = it.message ?: "车牌加载失败" }
+            vehiclesLoading = false
+        }
+    }
+
+    fun bindVehicle(plateNo: String) {
+        val plate = plateNo.trim().replace(" ", "")
+        if (plate.isBlank() || vehicleBusy) return
+        viewModelScope.launch {
+            vehicleBusy = true
+            vehiclesError = null
+            source.bindVehicle(plate)
+                .onSuccess { loadVehicles() }
+                .onFailure { vehiclesError = it.message ?: "绑定失败" }
+            vehicleBusy = false
+        }
+    }
+
+    fun unbindVehicle(vehicleId: Long) {
+        if (vehicleBusy) return
+        viewModelScope.launch {
+            vehicleBusy = true
+            vehiclesError = null
+            source.unbindVehicle(vehicleId)
+                .onSuccess { loadVehicles() }
+                .onFailure { vehiclesError = it.message ?: "解绑失败" }
+            vehicleBusy = false
+        }
+    }
+
+    // ---------------------------------------------------------------- 我的月卡
+
+    var monthlyCards by mutableStateOf<List<MonthlyCard>>(emptyList())
+        private set
+
+    var monthlyCardPrices by mutableStateOf(MonthlyCardPrices(200.0, 2000.0))
+        private set
+
+    var cardsLoading by mutableStateOf(false)
+        private set
+
+    var cardsError by mutableStateOf<String?>(null)
+        private set
+
+    var cardBusy by mutableStateOf<Long?>(null)
+        private set
+
+    var cardNotice by mutableStateOf<String?>(null)
+
+    fun openMonthlyCards() {
+        navigate(AppScreen.MonthlyCards)
+        loadMonthlyCards()
+    }
+
+    fun loadMonthlyCards() {
+        if (cardsLoading) return
+        viewModelScope.launch {
+            cardsLoading = true
+            cardsError = null
+            source.loadMonthlyCards()
+                .onSuccess {
+                    monthlyCards = it.cards
+                    monthlyCardPrices = it.prices
+                }
+                .onFailure { cardsError = it.message ?: "月卡加载失败" }
+            cardsLoading = false
+        }
+    }
+
+    fun openMonthlyCard(plateNo: String, cardType: String) {
+        val plate = plateNo.trim().replace(" ", "")
+        if (plate.isBlank()) {
+            cardsError = "请输入车牌号"
+            return
+        }
+        if (cardBusy != null) return
+        viewModelScope.launch {
+            cardBusy = -1L
+            cardsError = null
+            cardNotice = null
+            source.openMonthlyCard(plate, cardType)
+                .onSuccess {
+                    cardNotice = "开卡成功，已生效至 ${com.example.parkinglotnavigation.util.formatDate(it.endTime)}"
+                    loadMonthlyCards()
+                }
+                .onFailure { cardsError = it.message ?: "开卡失败" }
+            cardBusy = null
+        }
+    }
+
+    fun renewMonthlyCard(cardId: Long) {
+        if (cardBusy != null) return
+        viewModelScope.launch {
+            cardBusy = cardId
+            cardsError = null
+            cardNotice = null
+            source.renewMonthlyCard(cardId)
+                .onSuccess {
+                    cardNotice = "续费成功，新的到期时间 ${com.example.parkinglotnavigation.util.formatDate(it.endTime)}"
+                    loadMonthlyCards()
+                }
+                .onFailure { cardsError = it.message ?: "续费失败" }
+            cardBusy = null
+        }
+    }
+
+    fun toggleMonthlyCardAutoRenew(cardId: Long, enabled: Boolean) {
+        if (cardBusy != null) return
+        viewModelScope.launch {
+            cardBusy = cardId
+            cardsError = null
+            source.setMonthlyCardAutoRenew(cardId, enabled)
+                .onSuccess { loadMonthlyCards() }
+                .onFailure { cardsError = it.message ?: "设置失败" }
+            cardBusy = null
+        }
+    }
+
+    // ---------------------------------------------------------------- 反向寻车
+
+    var currentParking by mutableStateOf<CurrentParking?>(null)
+        private set
+
+    var findCarLoading by mutableStateOf(false)
+        private set
+
+    var findCarError by mutableStateOf<String?>(null)
+        private set
+
+    var findCarPlate by mutableStateOf(preferences.lastPlate())
+        private set
+
+    fun openFindCar() {
+        navigate(AppScreen.FindCar)
+        if (findCarPlate.isNotBlank()) searchParking(findCarPlate)
+    }
+
+    /** 找车结果 → 室内导航到车位（不弹确认入场） */
+    fun navigateToParkedSpot(parking: CurrentParking) {
+        val lotId = parking.lotId ?: return
+        if (parking.spotId.isNullOrBlank()) return
+        navigate(
+            AppScreen.FindCarRoute(
+                lotId = lotId,
+                floorId = parking.floorId.orEmpty(),
+                spotId = parking.spotId,
+                spotNo = parking.spotNo.orEmpty()
+            )
+        )
+    }
+
+    fun searchParking(plateNo: String) {
+        val plate = plateNo.trim().replace(" ", "")
+        if (plate.isBlank()) {
+            findCarError = "请输入车牌号"
+            return
+        }
+        if (findCarLoading) return
+        findCarPlate = plate.uppercase()
+        viewModelScope.launch {
+            findCarLoading = true
+            findCarError = null
+            source.currentParking(plate)
+                .onSuccess {
+                    currentParking = it
+                    if (!it.parked) findCarError = "该车牌当前不在场内"
+                }
+                .onFailure { findCarError = it.message ?: "查询失败" }
+            findCarLoading = false
+        }
+    }
+
+    // ---------------------------------------------------------------- 站内消息
+
+    var notices by mutableStateOf<List<AppNotice>>(emptyList())
+        private set
+
+    var noticesLoading by mutableStateOf(false)
+        private set
+
+    var noticesError by mutableStateOf<String?>(null)
+        private set
+
+    fun openNotices() {
+        navigate(AppScreen.Notices)
+        loadNotices()
+    }
+
+    fun loadNotices() {
+        if (noticesLoading) return
+        viewModelScope.launch {
+            noticesLoading = true
+            noticesError = null
+            source.loadNotices()
+                .onSuccess { notices = it.notices }
+                .onFailure { noticesError = it.message ?: "消息加载失败" }
+            noticesLoading = false
+        }
+    }
+
+    fun readNotice(noticeId: Long) {
+        viewModelScope.launch {
+            source.readNotice(noticeId)
+            notices = notices.map { if (it.id == noticeId) it.copy(read = true) else it }
+        }
+    }
+
+    fun readAllNotices() {
+        viewModelScope.launch {
+            source.readAllNotices()
+            notices = notices.map { it.copy(read = true) }
+        }
+    }
+
+    // ---------------------------------------------------------------- 发票与退款
+
+    var invoices by mutableStateOf<List<InvoiceRecord>>(emptyList())
+        private set
+
+    var invoicesLoading by mutableStateOf(false)
+        private set
+
+    var invoicesError by mutableStateOf<String?>(null)
+        private set
+
+    var invoiceNotice by mutableStateOf<String?>(null)
+
+    var refunds by mutableStateOf<List<RefundRecord>>(emptyList())
+        private set
+
+    var refundsLoading by mutableStateOf(false)
+        private set
+
+    var refundsError by mutableStateOf<String?>(null)
+        private set
+
+    var refundNotice by mutableStateOf<String?>(null)
+
+    fun openInvoices() {
+        navigate(AppScreen.Invoices)
+        loadInvoices()
+    }
+
+    fun openRefunds() {
+        navigate(AppScreen.Refunds)
+        loadRefunds()
+    }
+
+    fun loadInvoices() {
+        if (invoicesLoading) return
+        viewModelScope.launch {
+            invoicesLoading = true
+            invoicesError = null
+            source.invoices()
+                .onSuccess { invoices = it }
+                .onFailure { invoicesError = it.message ?: "发票记录加载失败" }
+            invoicesLoading = false
+        }
+    }
+
+    fun loadRefunds() {
+        if (refundsLoading) return
+        viewModelScope.launch {
+            refundsLoading = true
+            refundsError = null
+            source.refunds()
+                .onSuccess { refunds = it }
+                .onFailure { refundsError = it.message ?: "退款记录加载失败" }
+            refundsLoading = false
+        }
+    }
+
+    /** 申请开票：成功后在发票页可见 */
+    fun applyInvoice(orderNo: String, titleType: String, titleName: String, taxNo: String, email: String) {
+        if (titleName.isBlank()) {
+            invoiceNotice = "请填写发票抬头"
+            return
+        }
+        viewModelScope.launch {
+            invoiceNotice = null
+            source.applyInvoice(orderNo, titleType, titleName, taxNo, email)
+                .onSuccess {
+                    invoiceNotice = "开票申请已提交，可在「我的发票」查看进度"
+                    loadInvoices()
+                }
+                .onFailure { invoiceNotice = it.message ?: "开票申请失败" }
+        }
+    }
+
+    /** 申请退款：提交后进入后台审批 */
+    fun applyRefund(orderNo: String, reason: String) {
+        viewModelScope.launch {
+            refundNotice = null
+            source.applyRefund(orderNo, reason)
+                .onSuccess {
+                    refundNotice = "退款申请已提交，等待运营方审核"
+                    loadRefunds()
+                }
+                .onFailure { refundNotice = it.message ?: "退款申请失败" }
+        }
+    }
+
+    fun clearInvoiceNotice() {
+        invoiceNotice = null
+    }
+
+    fun clearRefundNotice() {
+        refundNotice = null
+    }
+
+    // ---------------------------------------------------------------- 出场前预缴
+
+    var quote by mutableStateOf<FeeQuote?>(null)
+        private set
+
+    var quoteLoading by mutableStateOf(false)
+        private set
+
+    var quoteError by mutableStateOf<String?>(null)
+        private set
+
+    var prepayingOrderNo by mutableStateOf<String?>(null)
+        private set
+
+    var prepayNotice by mutableStateOf<String?>(null)
+
+    /** 查询当前费用（出场前） */
+    fun loadQuote(orderNo: String) {
+        if (quoteLoading) return
+        viewModelScope.launch {
+            quoteLoading = true
+            quoteError = null
+            quote = null
+            source.quote(orderNo)
+                .onSuccess { quote = it }
+                .onFailure { quoteError = it.message ?: "费用查询失败" }
+            quoteLoading = false
+        }
+    }
+
+    fun clearQuote() {
+        quote = null
+        quoteError = null
+        prepayNotice = null
+    }
+
+    /** 出场前预缴 */
+    fun prepay(orderNo: String) {
+        if (prepayingOrderNo != null) return
+        viewModelScope.launch {
+            prepayingOrderNo = orderNo
+            prepayNotice = null
+            source.prepay(orderNo, "WECHAT")
+                .onSuccess { updated ->
+                    orders = orders.map { if (it.orderNo == updated.orderNo) updated else it }
+                    prepayNotice = "预缴成功 ￥" + String.format(java.util.Locale.CHINA, "%.2f", updated.payAmount) +
+                        "，请在 15 分钟内离场"
+                    quote = null
+                }
+                .onFailure { prepayNotice = it.message ?: "预缴失败" }
+            prepayingOrderNo = null
+        }
     }
 
     // ---------------------------------------------------------------- 偏好
