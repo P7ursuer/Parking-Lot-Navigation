@@ -288,11 +288,13 @@ fun ParkingApp(viewModel: AppViewModel) {
             AppScreen.MonthlyCards -> MonthlyCardScreen(
                 cards = viewModel.monthlyCards,
                 prices = viewModel.monthlyCardPrices,
+                vehicles = viewModel.vehicles,
                 loading = viewModel.cardsLoading,
                 error = viewModel.cardsError,
                 busy = viewModel.cardBusy,
                 notice = viewModel.cardNotice,
                 onBack = viewModel::back,
+                onAddVehicle = viewModel::openVehicles,
                 onOpen = viewModel::openMonthlyCard,
                 onRenew = viewModel::renewMonthlyCard,
                 onAutoRenew = viewModel::toggleMonthlyCardAutoRenew

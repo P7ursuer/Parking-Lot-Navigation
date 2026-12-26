@@ -1,9 +1,11 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 
 package com.example.parkinglotnavigation.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,12 +24,12 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -38,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.parkinglotnavigation.data.MonthlyCard
 import com.example.parkinglotnavigation.data.MonthlyCardPrices
+import com.example.parkinglotnavigation.data.Vehicle
 import com.example.parkinglotnavigation.ui.components.AppTopBar
 import com.example.parkinglotnavigation.ui.components.EmptyPlaceholder
 import com.example.parkinglotnavigation.ui.components.InfoChip
@@ -46,7 +49,6 @@ import com.example.parkinglotnavigation.ui.theme.Teal100
 import com.example.parkinglotnavigation.ui.theme.Teal700
 import com.example.parkinglotnavigation.util.formatDate
 import com.example.parkinglotnavigation.util.formatMoney
-import java.util.Locale
 
 /**
  * 我的月卡：车主自助开卡、续费与自动续费开关。
@@ -55,17 +57,27 @@ import java.util.Locale
 fun MonthlyCardScreen(
     cards: List<MonthlyCard>,
     prices: MonthlyCardPrices,
+    vehicles: List<Vehicle>,
     loading: Boolean,
     error: String?,
     busy: Long?,
     notice: String?,
     onBack: () -> Unit,
+    onAddVehicle: () -> Unit,
     onOpen: (String, String) -> Unit,
     onRenew: (Long) -> Unit,
     onAutoRenew: (Long, Boolean) -> Unit
 ) {
-    var plate by rememberSaveable { mutableStateOf("") }
+    var selectedPlate by rememberSaveable { mutableStateOf<String?>(null) }
     var cardType by rememberSaveable { mutableStateOf("MONTH") }
+
+    // 车辆列表变化时保证选中项有效：优先默认车牌，否则第一台
+    LaunchedEffect(vehicles) {
+        if (vehicles.none { it.plateNo == selectedPlate }) {
+            selectedPlate = vehicles.firstOrNull { it.isDefault }?.plateNo
+                ?: vehicles.firstOrNull()?.plateNo
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -80,14 +92,32 @@ fun MonthlyCardScreen(
             SectionCard(modifier = Modifier.padding(16.dp)) {
                 Text("开通月卡", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = plate,
-                    onValueChange = { plate = it.uppercase(Locale.CHINA) },
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("请输入车牌号") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp)
-                )
+                if (vehicles.isEmpty()) {
+                    Text(
+                        text = "暂无已绑定车辆，请先在“我的车辆”添加后再开卡",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    TextButton(onClick = onAddVehicle) { Text("去添加车辆") }
+                } else {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        vehicles.forEach { vehicle ->
+                            FilterChip(
+                                selected = selectedPlate == vehicle.plateNo,
+                                onClick = { selectedPlate = vehicle.plateNo },
+                                label = {
+                                    Text(
+                                        if (vehicle.isDefault) "${vehicle.plateNo} · 默认"
+                                        else vehicle.plateNo
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
@@ -103,10 +133,10 @@ fun MonthlyCardScreen(
                 }
                 Spacer(Modifier.height(12.dp))
                 Button(
-                    onClick = { onOpen(plate, cardType) },
+                    onClick = { selectedPlate?.let { onOpen(it, cardType) } },
                     modifier = Modifier.fillMaxWidth().height(46.dp),
                     shape = RoundedCornerShape(12.dp),
-                    enabled = busy == null && plate.isNotBlank()
+                    enabled = busy == null && selectedPlate != null
                 ) {
                     if (busy != null) {
                         CircularProgressIndicator(
@@ -137,7 +167,7 @@ fun MonthlyCardScreen(
                     item {
                         EmptyPlaceholder(
                             title = if (loading) "正在加载月卡" else "暂无月卡",
-                            description = "绑定车牌后可在此自助开通月卡，出场自动放行"
+                            description = "先在“我的车辆”绑定车牌，即可在此自助开通月卡，出场自动放行"
                         )
                     }
                 } else {

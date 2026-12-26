@@ -474,6 +474,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun openMonthlyCards() {
         navigate(AppScreen.MonthlyCards)
         loadMonthlyCards()
+        loadVehicles()
     }
 
     fun loadMonthlyCards() {
