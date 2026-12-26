@@ -20,6 +20,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
+ * org.json 的 optString 遇到 JSON null 会返回字面量 "null"，
+ * 直接判空会把 "null" 当成有效值（界面会出现红色 null）。
+ * 这里统一还原为 null，并过滤空白串。
+ */
+private fun JSONObject.optStringOrNull(name: String): String? =
+    if (isNull(name)) null else optString(name).takeIf { it.isNotBlank() && it != "null" }
+
+/**
  * 后台数据源：车场、楼层、车位几何、路网、设施与信标全部来自
  * /api/app/bootstrap 配置包，车位状态来自 /api/app/status 状态包。
  *
@@ -449,7 +457,7 @@ class RemoteParkingDataSource(
         FeeQuote(
             orderNo = json.optString("orderNo"),
             plateNo = json.optString("plateNo"),
-            lotName = json.optString("lotName").takeIf { it.isNotBlank() },
+            lotName = json.optStringOrNull("lotName"),
             entranceTime = json.optLong("entranceTime"),
             parkingMinutes = json.optInt("parkingMinutes"),
             feeAmount = json.optDouble("feeAmount", 0.0),
@@ -533,14 +541,14 @@ class RemoteParkingDataSource(
         val json = client.get("/api/app/parking/current?plateNo=${encode(plateNo.trim())}", current)
         CurrentParking(
             parked = json.optBoolean("parked", false),
-            orderNo = json.optString("orderNo").takeIf { it.isNotBlank() },
+            orderNo = json.optStringOrNull("orderNo"),
             plateNo = json.optString("plateNo"),
-            lotId = json.optString("lotId").takeIf { it.isNotBlank() },
-            lotName = json.optString("lotName").takeIf { it.isNotBlank() },
-            floorId = json.optString("floorId").takeIf { it.isNotBlank() },
-            floorName = json.optString("floorName").takeIf { it.isNotBlank() },
-            spotId = json.optString("spotId").takeIf { it.isNotBlank() },
-            spotNo = json.optString("spotNo").takeIf { it.isNotBlank() },
+            lotId = json.optStringOrNull("lotId"),
+            lotName = json.optStringOrNull("lotName"),
+            floorId = json.optStringOrNull("floorId"),
+            floorName = json.optStringOrNull("floorName"),
+            spotId = json.optStringOrNull("spotId"),
+            spotNo = json.optStringOrNull("spotNo"),
             entranceTime = if (json.isNull("entranceTime")) null else json.optLong("entranceTime").takeIf { it > 0 },
             parkingMinutes = json.optInt("parkingMinutes"),
             feeAmount = json.optDouble("feeAmount", 0.0),
@@ -630,8 +638,8 @@ class RemoteParkingDataSource(
         id = json.optLong("id"),
         type = json.optString("type"),
         title = json.optString("title"),
-        content = json.optString("content"),
-        relatedNo = json.optString("relatedNo").takeIf { it.isNotBlank() },
+        content = json.optStringOrNull("content").orEmpty(),
+        relatedNo = json.optStringOrNull("relatedNo"),
         read = json.optBoolean("read", false),
         createTime = json.optLong("createTime")
     )
@@ -639,14 +647,14 @@ class RemoteParkingDataSource(
     private fun parseInvoice(json: JSONObject) = InvoiceRecord(
         id = json.optLong("id"),
         orderNo = json.optString("orderNo"),
-        plateNo = json.optString("plateNo").takeIf { it.isNotBlank() },
+        plateNo = json.optStringOrNull("plateNo"),
         amount = json.optDouble("amount", 0.0),
         titleType = json.optString("titleType", "PERSONAL"),
         titleName = json.optString("titleName"),
-        taxNo = json.optString("taxNo").takeIf { it.isNotBlank() },
-        email = json.optString("email").takeIf { it.isNotBlank() },
+        taxNo = json.optStringOrNull("taxNo"),
+        email = json.optStringOrNull("email"),
         status = json.optString("status"),
-        remark = json.optString("remark").takeIf { it.isNotBlank() },
+        remark = json.optStringOrNull("remark"),
         createTime = json.optLong("createTime")
     )
 
@@ -654,9 +662,9 @@ class RemoteParkingDataSource(
         orderNo = json.optString("orderNo"),
         refundNo = json.optString("refundNo"),
         amount = json.optDouble("amount", 0.0),
-        reason = json.optString("reason").takeIf { it.isNotBlank() },
+        reason = json.optStringOrNull("reason"),
         status = json.optString("status"),
-        remark = json.optString("remark").takeIf { it.isNotBlank() },
+        remark = json.optStringOrNull("remark"),
         createTime = json.optLong("createTime")
     )
 
@@ -699,7 +707,7 @@ class RemoteParkingDataSource(
         val lots = mutableListOf<ParkingLot>()
         for (i in 0 until array.length()) {
             val lotJson = array.optJSONObject(i) ?: continue
-            val lotId = lotJson.optString("id").takeIf { it.isNotBlank() } ?: continue
+            val lotId = lotJson.optStringOrNull("id") ?: continue
             val floors = mutableListOf<IndoorFloor>()
             val floorsArray = lotJson.optJSONArray("floors") ?: JSONArray()
             for (f in 0 until floorsArray.length()) {
@@ -710,19 +718,19 @@ class RemoteParkingDataSource(
             lots += ParkingLot(
                 id = lotId,
                 name = lotJson.optString("name"),
-                address = lotJson.optString("address"),
+                address = lotJson.optStringOrNull("address").orEmpty(),
                 distanceMeters = 0,
-                openHours = lotJson.optString("openHours"),
-                priceDescription = lotJson.optString("priceDescription"),
+                openHours = lotJson.optStringOrNull("openHours").orEmpty(),
+                priceDescription = lotJson.optStringOrNull("priceDescription").orEmpty(),
                 tags = lotJson.optJSONArray("tags")?.let { tags ->
                     List(tags.length()) { tags.optString(it) }.filter { it.isNotBlank() }
                 } ?: emptyList(),
                 latitude = lotJson.optDouble("latitude", 0.0),
                 longitude = lotJson.optDouble("longitude", 0.0),
-                entranceName = lotJson.optString("entranceName"),
+                entranceName = lotJson.optStringOrNull("entranceName").orEmpty(),
                 geoFenceMeters = lotJson.optInt("geoFenceMeters", 50),
                 floors = floors,
-                entryFloorId = lotJson.optString("entryFloorId").ifBlank { floors.firstOrNull()?.id.orEmpty() },
+                entryFloorId = lotJson.optStringOrNull("entryFloorId") ?: floors.firstOrNull()?.id.orEmpty(),
                 navEnabled = lotJson.optBoolean("navEnabled", false)
             )
         }
@@ -730,14 +738,14 @@ class RemoteParkingDataSource(
     }
 
     private fun parseFloor(json: JSONObject, index: Int): IndoorFloor {
-        val floorId = json.optString("id").ifBlank { "F$index" }
+        val floorId = json.optStringOrNull("id") ?: "F$index"
         val nodesArray = json.optJSONArray("nodes") ?: JSONArray()
         val nodes = mutableListOf<MapNode>()
         var entryCode = ""
         var exitCode = ""
         for (i in 0 until nodesArray.length()) {
             val node = nodesArray.optJSONObject(i) ?: continue
-            val code = node.optString("code").takeIf { it.isNotBlank() } ?: continue
+            val code = node.optStringOrNull("code") ?: continue
             when (node.optString("type")) {
                 "ENTRANCE" -> entryCode = code
                 "EXIT" -> exitCode = code
@@ -785,7 +793,7 @@ class RemoteParkingDataSource(
                 landmarkType,
                 x,
                 y,
-                item.optString("label").ifBlank {
+                item.optStringOrNull("label").orEmpty().ifBlank {
                     when (landmarkType) {
                         LandmarkType.ENTRANCE -> "入口"
                         LandmarkType.EXIT -> "出口"
@@ -823,7 +831,7 @@ class RemoteParkingDataSource(
         val spots = mutableListOf<Spot>()
         for (i in 0 until spotsArray.length()) {
             val item = spotsArray.optJSONObject(i) ?: continue
-            val id = item.optString("id").takeIf { it.isNotBlank() } ?: continue
+            val id = item.optStringOrNull("id") ?: continue
             spots += Spot(
                 id = id,
                 code = item.optString("code"),
@@ -832,7 +840,7 @@ class RemoteParkingDataSource(
                 y = item.optDouble("y", 0.0).toFloat(),
                 width = item.optDouble("width", 4.6).toFloat(),
                 height = item.optDouble("height", 7.0).toFloat(),
-                accessNodeId = item.optString("nodeCode").ifBlank { nodes.firstOrNull()?.id.orEmpty() },
+                accessNodeId = item.optStringOrNull("nodeCode").orEmpty().ifBlank { nodes.firstOrNull()?.id.orEmpty() },
                 charging = item.optString("type") == "CHARGING",
                 nearElevator = item.optBoolean("nearElevator", false),
                 positionDesc = item.optString("positionDesc")
@@ -852,10 +860,10 @@ class RemoteParkingDataSource(
         val width = if (metersPerPx != null && planWidthPx != null) maxOf(planWidthPx * metersPerPx, maxX) else maxX
         val height = if (metersPerPx != null && planHeightPx != null) maxOf(planHeightPx * metersPerPx, maxY) else maxY
 
-        val entryNode = json.optString("entryNodeCode").ifBlank {
+        val entryNode = json.optStringOrNull("entryNodeCode").orEmpty().ifBlank {
             entryCode.ifBlank { nodes.firstOrNull()?.id.orEmpty() }
         }
-        val exitNode = json.optString("exitNodeCode").ifBlank {
+        val exitNode = json.optStringOrNull("exitNodeCode").orEmpty().ifBlank {
             exitCode.ifBlank { nodes.lastOrNull()?.id.orEmpty() }
         }
 
@@ -904,7 +912,7 @@ class RemoteParkingDataSource(
         val spots = json.optJSONArray("spots") ?: return statuses
         for (i in 0 until spots.length()) {
             val item = spots.optJSONObject(i) ?: continue
-            val id = item.optString("id").takeIf { it.isNotBlank() } ?: continue
+            val id = item.optStringOrNull("id") ?: continue
             statuses[id] = parseSpotStatus(item.optString("status"))
         }
         return statuses
@@ -918,7 +926,7 @@ class RemoteParkingDataSource(
     }
 
     private fun parseReservation(json: JSONObject): Reservation? {
-        val id = json.optString("id").takeIf { it.isNotBlank() } ?: return null
+        val id = json.optStringOrNull("id") ?: return null
         return Reservation(
             id = id,
             lotId = json.optString("lotId"),

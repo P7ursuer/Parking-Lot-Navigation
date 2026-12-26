@@ -277,7 +277,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     ApiClient(serverUrl).post("/api/app/auth/sms-code", JSONObject().put("phone", phone))
                 }
             }.onSuccess { json ->
-                smsHint = json.optString("code").takeIf { it.isNotBlank() }
+                smsHint = json.optString("code").takeIf { it.isNotBlank() && it != "null" }
             }.onFailure { e ->
                 loginError = e.message ?: "验证码发送失败"
             }
